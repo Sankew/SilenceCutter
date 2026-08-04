@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.13">
+    <resources>
+        <format id="r1" name="FFVideoFormat3840x2160p2997" frameDuration="1001/30000s" width="3840" height="2160" colorSpace="1-1-1 (Rec. 709)"/>
+        <asset id="r2" name="20260730_C5683" uid="SilenceCutter-20260730_C5683-1229" start="0s" duration="1230229/30000s" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">
+            <media-rep kind="original-media" src="file:///Users/sankew/Movies/iOS%2027/A%20Roll/20260730_C5683.MP4"/>
+        </asset>
+    </resources>
+    <library>
+        <event name="SilenceCutter">
+            <project name="20260730_C5683 (cut)">
+                <sequence format="r1" duration="329329/30000s" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+                    <spine>
+                <asset-clip ref="r2" offset="0s" name="20260730_C5683 - 1" start="0s" duration="24024/30000s" audioRole="dialogue"/>
+                <asset-clip ref="r2" offset="24024/30000s" name="20260730_C5683 - 2" start="106106/30000s" duration="74074/30000s" audioRole="dialogue"/>
+                <asset-clip ref="r2" offset="98098/30000s" name="20260730_C5683 - 3" start="680680/30000s" duration="68068/30000s" audioRole="dialogue"/>
+                <asset-clip ref="r2" offset="166166/30000s" name="20260730_C5683 - 4" start="867867/30000s" duration="81081/30000s" audioRole="dialogue"/>
+                <asset-clip ref="r2" offset="247247/30000s" name="20260730_C5683 - 5" start="956956/30000s" duration="22022/30000s" audioRole="dialogue"/>
+                <asset-clip ref="r2" offset="269269/30000s" name="20260730_C5683 - 6" start="1170169/30000s" duration="60060/30000s" audioRole="dialogue"/>
+                    </spine>
+                </sequence>
+            </project>
+        </event>
+    </library>
+</fcpxml>

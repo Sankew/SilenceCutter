@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+@testable import CutEngine
+
+@Suite struct FCPXMLExporterTests {
+    let clip = SourceClip(
+        url: URL(fileURLWithPath: "/Users/sankew/Movies/iOS 27/A Roll/20260730_C5681.MP4"),
+        totalFrames: 18705,
+        frameRate: .fps29_97,
+        width: 3840,
+        height: 2160
+    )
+
+    func document(segments: [CutListBuilder.Segment]) -> String {
+        FCPXMLExporter().document(
+            clip: clip,
+            segments: segments,
+            options: .init(projectName: "Test Project")
+        )
+    }
+
+    @Test func emitsSpikeEquivalentStructure() {
+        let xml = document(segments: [
+            .init(startFrame: 300, frameCount: 150),
+            .init(startFrame: 600, frameCount: 120),
+            .init(startFrame: 900, frameCount: 90),
+        ])
+        #expect(xml.contains(#"<fcpxml version="1.13">"#))
+        #expect(xml.contains(#"frameDuration="1001/30000s""#))
+        #expect(xml.contains(#"name="FFVideoFormat3840x2160p2997""#))
+        // Asset is zero-based — the Sony-safety invariant.
+        #expect(xml.contains(#"start="0s""#))
+        #expect(xml.contains(#"duration="18723705/30000s""#))
+        // Space in path must be percent-encoded in the media-rep src URL.
+        #expect(xml.contains("iOS%2027/A%20Roll/20260730_C5681.MP4"))
+        // Cuts: exact rationals, offsets accumulate.
+        #expect(xml.contains(#"offset="0s" name="20260730_C5681 - 1" start="300300/30000s" duration="150150/30000s""#))
+        #expect(xml.contains(#"offset="150150/30000s" name="20260730_C5681 - 2" start="600600/30000s""#))
+        #expect(xml.contains(#"offset="270270/30000s" name="20260730_C5681 - 3" start="900900/30000s""#))
+        // Sequence duration is the sum of kept frames (360 frames).
+        #expect(xml.contains(#"duration="360360/30000s" tcStart="0s" tcFormat="NDF""#))
+    }
+
+    @Test func integerRateUsesCleanRationals() {
+        let clip25 = SourceClip(
+            url: URL(fileURLWithPath: "/tmp/clip.mov"),
+            totalFrames: 250, frameRate: .fps25, width: 1920, height: 1080
+        )
+        let xml = FCPXMLExporter().document(
+            clip: clip25,
+            segments: [.init(startFrame: 25, frameCount: 50)],
+            options: .init(projectName: "P")
+        )
+        #expect(xml.contains(#"frameDuration="1/25s""#))
+        #expect(xml.contains(#"name="FFVideoFormat1080p25""#))
+        // 25 frames at 25fps is exactly 1 second -> "1s"; 50 frames -> "2s".
+        #expect(xml.contains(#"start="1s" duration="2s""#))
+    }
+
+    @Test func escapesXMLSpecialCharactersInNames() {
+        let xml = FCPXMLExporter().document(
+            clip: clip,
+            segments: [.init(startFrame: 0, frameCount: 30)],
+            options: .init(eventName: "A & B", projectName: #"say "hi" <now>"#)
+        )
+        #expect(xml.contains(#"event name="A &amp; B""#))
+        #expect(xml.contains(#"project name="say &quot;hi&quot; &lt;now&gt;""#))
+    }
+
+    @Test func unknownRasterOmitsFormatName() {
+        let odd = SourceClip(
+            url: URL(fileURLWithPath: "/tmp/odd.mov"),
+            totalFrames: 100, frameRate: .fps29_97, width: 2048, height: 1080
+        )
+        let xml = FCPXMLExporter().document(
+            clip: odd,
+            segments: [.init(startFrame: 0, frameCount: 30)],
+            options: .init(projectName: "P")
+        )
+        #expect(!xml.contains("FFVideoFormat"))
+        #expect(xml.contains(#"<format id="r1" frameDuration="1001/30000s" width="2048" height="1080""#))
+    }
+
+    @Test func stableUIDIsDeterministic() {
+        let a = FCPXMLExporter.stableUID(for: clip)
+        let b = FCPXMLExporter.stableUID(for: clip)
+        #expect(a == b)
+    }
+}
