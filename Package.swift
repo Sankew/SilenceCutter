@@ -24,6 +24,13 @@ let package = Package(
                 .enableUpcomingFeature("ApproachableConcurrency"),
             ],
         ),
+        .executableTarget(
+            name: "SilenceCutterApp",
+            dependencies: ["CutEngine"],
+            swiftSettings: [
+                .enableUpcomingFeature("ApproachableConcurrency"),
+            ],
+        ),
         .testTarget(
             name: "CutEngineTests",
             dependencies: ["CutEngine"],

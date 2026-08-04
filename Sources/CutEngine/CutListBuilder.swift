@@ -24,6 +24,22 @@ public struct CutListBuilder: Sendable {
             self.padBefore = padBefore
             self.padAfter = padAfter
         }
+
+        /// Only removes long dead air; keeps natural pacing and breaths.
+        public static let gentle = Parameters(
+            minSilenceDuration: 1.2, minSpeechDuration: 0.3,
+            padBefore: 0.3, padAfter: 0.4
+        )
+        /// Sensible middle ground for talking-head content.
+        public static let balanced = Parameters(
+            minSilenceDuration: 0.6, minSpeechDuration: 0.25,
+            padBefore: 0.15, padAfter: 0.25
+        )
+        /// Jump-cut style: every pause goes, minimal padding.
+        public static let aggressive = Parameters(
+            minSilenceDuration: 0.35, minSpeechDuration: 0.2,
+            padBefore: 0.06, padAfter: 0.12
+        )
     }
 
     /// A segment of the source clip to keep, in exact frames.

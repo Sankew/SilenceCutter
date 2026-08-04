@@ -21,6 +21,8 @@ struct CLI {
               --threshold <dB|auto> silence threshold in dBFS, or "auto" to
                                     derive it from the clip's own levels (default auto)
               --stats               print the clip's level distribution
+              --preset <name>       gentle | balanced | aggressive (default balanced);
+                                    sets min-silence/min-speech/padding as a bundle
               --min-silence <sec>   shortest silence worth cutting (default 0.6)
               --min-speech <sec>    shortest speech worth keeping (default 0.25)
               --pad-before <sec>    keep-padding before speech (default 0.15)
@@ -63,6 +65,13 @@ struct CLI {
                     throw CLIError.missingValue(flag)
                 }
             case "--stats": showStats = true
+            case "--preset":
+                switch try value() {
+                case "gentle": builderParams = .gentle
+                case "balanced": builderParams = .balanced
+                case "aggressive": builderParams = .aggressive
+                default: throw CLIError.missingValue(flag)
+                }
             case "--min-silence": builderParams.minSilenceDuration = Double(try value()) ?? builderParams.minSilenceDuration
             case "--min-speech": builderParams.minSpeechDuration = Double(try value()) ?? builderParams.minSpeechDuration
             case "--pad-before": builderParams.padBefore = Double(try value()) ?? builderParams.padBefore

@@ -130,8 +130,10 @@ public struct SilenceDetector: Sendable {
         return windowRMSdB
     }
 
-    /// Pure conversion from per-window levels to silence intervals; separated for testability.
-    static func silences(
+    /// Pure conversion from per-window levels to silence intervals. Public so
+    /// callers holding cached levels (UI sliders) can reclassify instantly
+    /// without re-reading the file.
+    public static func silences(
         fromWindowLevels levels: [Float],
         windowDuration: Double,
         thresholdDB: Float
