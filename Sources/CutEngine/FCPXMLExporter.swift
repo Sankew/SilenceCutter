@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Describes a source clip as the FCPXML document needs it.
@@ -146,9 +147,13 @@ public struct FCPXMLExporter: Sendable {
     }
 
     /// Stable across re-exports of the same file so FCP recognizes the asset
-    /// instead of duplicating it.
+    /// instead of duplicating it — but derived from the full path so two
+    /// different files that share a name and length can never collide.
     static func stableUID(for clip: SourceClip) -> String {
-        "SilenceCutter-\(clip.name)-\(clip.totalFrames)"
+        let identity = "\(clip.url.absoluteString)|\(clip.totalFrames)"
+        let digest = SHA256.hash(data: Data(identity.utf8))
+        let hex = digest.prefix(10).map { String(format: "%02X", $0) }.joined()
+        return "SilenceCutter-\(hex)"
     }
 
     static func escaped(_ value: String) -> String {

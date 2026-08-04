@@ -19,6 +19,18 @@ struct ContentView: View {
         }
         .frame(minWidth: 780, minHeight: 460)
         .animation(.default, value: model.clip == nil)
+        .overlay {
+            if model.isLoading, model.clip != nil {
+                ZStack {
+                    Rectangle().fill(.regularMaterial)
+                    ProgressView("Analyzing…")
+                }
+                .transition(.opacity)
+            }
+        }
+        .onChange(of: model.clip?.name) {
+            exportedURL = nil
+        }
     }
 
     // MARK: - Drop zone

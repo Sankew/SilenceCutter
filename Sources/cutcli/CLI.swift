@@ -99,6 +99,9 @@ struct CLI {
         )
         let elapsed = Date().timeIntervalSince(started)
 
+        guard !result.segments.isEmpty else {
+            throw CLIError.nothingToExport
+        }
         try result.fcpxml.write(to: outputURL, atomically: true, encoding: .utf8)
 
         let clip = result.clip
@@ -144,11 +147,15 @@ struct CLI {
 enum CLIError: Error, CustomStringConvertible {
     case missingValue(String)
     case unknownFlag(String)
+    case nothingToExport
 
     var description: String {
         switch self {
         case .missingValue(let flag): "missing value for \(flag)"
         case .unknownFlag(let flag): "unknown flag \(flag)"
+        case .nothingToExport:
+            "no speech segments found — nothing to export (the clip may be "
+            + "entirely silent, or the threshold may be too high; try --stats)"
         }
     }
 }

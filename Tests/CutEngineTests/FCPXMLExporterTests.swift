@@ -105,4 +105,18 @@ import Testing
         let b = FCPXMLExporter.stableUID(for: clip)
         #expect(a == b)
     }
+
+    /// Two different files with the same name and length must get different
+    /// UIDs, or FCP would silently treat them as the same media.
+    @Test func sameNameSameLengthDifferentPathsGetDistinctUIDs() {
+        let a = SourceClip(
+            url: URL(fileURLWithPath: "/cardA/clip.MP4"),
+            totalFrames: 1000, frameRate: .fps29_97, width: 3840, height: 2160
+        )
+        let b = SourceClip(
+            url: URL(fileURLWithPath: "/cardB/clip.MP4"),
+            totalFrames: 1000, frameRate: .fps29_97, width: 3840, height: 2160
+        )
+        #expect(FCPXMLExporter.stableUID(for: a) != FCPXMLExporter.stableUID(for: b))
+    }
 }

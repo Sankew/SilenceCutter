@@ -166,6 +166,7 @@ public enum CutEngineError: Error, CustomStringConvertible {
     case audioReadFailed(URL, Error?)
     case noVideoTrack(URL)
     case unrecognizedFrameRate(URL, Double)
+    case emptyMedia(URL)
 
     public var description: String {
         switch self {
@@ -177,6 +178,8 @@ public enum CutEngineError: Error, CustomStringConvertible {
             "No video track in \(url.lastPathComponent)"
         case .unrecognizedFrameRate(let url, let fps):
             "Unrecognized frame rate \(fps) in \(url.lastPathComponent)"
+        case .emptyMedia(let url):
+            "\(url.lastPathComponent) has no usable video duration"
         }
     }
 }

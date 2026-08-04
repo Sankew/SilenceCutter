@@ -88,6 +88,9 @@ public struct CutEngine: Sendable {
             throw CutEngineError.unrecognizedFrameRate(url, measuredFPS)
         }
         let totalFrames = frameRate.frameFloor(seconds: timeRange.duration.seconds)
+        guard totalFrames > 0 else {
+            throw CutEngineError.emptyMedia(url)
+        }
 
         var audioChannels = 2
         var audioRate = 48_000

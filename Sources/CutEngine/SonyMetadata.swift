@@ -61,9 +61,18 @@ public struct SonyClipMetadata: Sendable, Equatable {
     }
 
     /// Sidecar URL for a media file: 20260730_C5681.MP4 -> 20260730_C5681M01.XML.
+    /// Sony writes uppercase, but prefer whichever variant actually exists.
     public static func sidecarURL(forMedia url: URL) -> URL {
-        let base = url.deletingPathExtension()
-        return URL(fileURLWithPath: base.path + "M01.XML")
+        let base = url.deletingPathExtension().path
+        let upper = URL(fileURLWithPath: base + "M01.XML")
+        if FileManager.default.fileExists(atPath: upper.path) {
+            return upper
+        }
+        let lower = URL(fileURLWithPath: base + "M01.xml")
+        if FileManager.default.fileExists(atPath: lower.path) {
+            return lower
+        }
+        return upper
     }
 
     public static func parse(contentsOf url: URL) throws -> SonyClipMetadata {
