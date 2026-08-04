@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var model = AppModel()
     @State private var isTargeted = false
     @State private var exportedURL: URL?
+    @State private var showAdvanced = false
 
     var body: some View {
         Group {
@@ -117,10 +118,6 @@ struct ContentView: View {
                 "keeping \(timeString(model.keptDuration)) of \(timeString(model.sourceDuration))",
                 systemImage: "scissors"
             )
-            Label(
-                "threshold \(String(format: "%.1f", model.appliedThresholdDB)) dB\(model.autoThreshold ? " (auto)" : "")",
-                systemImage: "waveform"
-            )
         }
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -129,50 +126,65 @@ struct ContentView: View {
     }
 
     private var controls: some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-            GridRow {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Cutting style")
+                    .font(.callout)
                 Picker("Cutting style", selection: $model.preset) {
-                    ForEach(AppModel.Preset.allCases) { preset in
+                    ForEach(AppModel.Preset.allCases.filter { $0 != .custom }) { preset in
                         Text(preset.rawValue).tag(preset)
+                    }
+                    if model.preset == .custom {
+                        Text("Custom").tag(AppModel.Preset.custom)
                     }
                 }
                 .pickerStyle(.segmented)
-                .gridCellColumns(2)
+                .labelsHidden()
+                .frame(maxWidth: 380)
             }
-            GridRow {
-                Toggle("Auto threshold", isOn: $model.autoThreshold)
-                    .gridCellColumns(2)
-            }
-            GridRow {
-                Text("Threshold")
-                Slider(value: $model.manualThresholdDB, in: -80 ... -15) {
-                    EmptyView()
-                } minimumValueLabel: {
-                    Text("−80")
-                } maximumValueLabel: {
-                    Text("−15 dB")
+
+            DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                    GridRow {
+                        Toggle(
+                            "Auto threshold (currently \(String(format: "%.1f", model.appliedThresholdDB)) dB)",
+                            isOn: $model.autoThreshold
+                        )
+                        .gridCellColumns(2)
+                    }
+                    GridRow {
+                        Text("Threshold")
+                        Slider(value: $model.manualThresholdDB, in: -80 ... -15) {
+                            EmptyView()
+                        } minimumValueLabel: {
+                            Text("−80")
+                        } maximumValueLabel: {
+                            Text("−15 dB")
+                        }
+                        .disabled(model.autoThreshold)
+                    }
+                    GridRow {
+                        Text("Min silence")
+                        slider($model.minSilenceDuration, in: 0.2...3, unit: "s")
+                    }
+                    GridRow {
+                        Text("Min speech")
+                        slider($model.minSpeechDuration, in: 0.1...2, unit: "s")
+                    }
+                    GridRow {
+                        Text("Pad before")
+                        slider($model.padBefore, in: 0...1, unit: "s")
+                    }
+                    GridRow {
+                        Text("Pad after")
+                        slider($model.padAfter, in: 0...1, unit: "s")
+                    }
                 }
-                .disabled(model.autoThreshold)
+                .padding(.top, 8)
             }
-            GridRow {
-                Text("Min silence")
-                slider($model.minSilenceDuration, in: 0.2...3, unit: "s")
-            }
-            GridRow {
-                Text("Min speech")
-                slider($model.minSpeechDuration, in: 0.1...2, unit: "s")
-            }
-            GridRow {
-                Text("Pad before")
-                slider($model.padBefore, in: 0...1, unit: "s")
-            }
-            GridRow {
-                Text("Pad after")
-                slider($model.padAfter, in: 0...1, unit: "s")
-            }
+            .font(.callout)
         }
         .padding(.horizontal)
-
     }
 
     private func slider(
