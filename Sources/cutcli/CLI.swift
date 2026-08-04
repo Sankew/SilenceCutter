@@ -18,7 +18,9 @@ struct CLI {
             print("""
             usage: cutcli <clip.mp4> [options]
               -o <path>             output .fcpxml (default: next to input)
-              --threshold <dB>      silence threshold in dBFS (default -35)
+              --threshold <dB|auto> silence threshold in dBFS, or "auto" to
+                                    derive it from the clip's own levels (default auto)
+              --stats               print the clip's level distribution
               --min-silence <sec>   shortest silence worth cutting (default 0.6)
               --min-speech <sec>    shortest speech worth keeping (default 0.25)
               --pad-before <sec>    keep-padding before speech (default 0.15)
@@ -35,6 +37,8 @@ struct CLI {
         var detectorParams = SilenceDetector.Parameters()
         var builderParams = CutListBuilder.Parameters()
         var openInFCP = false
+        var adaptiveThreshold = true
+        var showStats = false
 
         var index = 0
         while index < arguments.count {
@@ -48,7 +52,17 @@ struct CLI {
             }
             switch flag {
             case "-o": outputURL = URL(fileURLWithPath: try value())
-            case "--threshold": detectorParams.thresholdDB = Float(try value()) ?? detectorParams.thresholdDB
+            case "--threshold":
+                let raw = try value()
+                if raw == "auto" {
+                    adaptiveThreshold = true
+                } else if let db = Float(raw) {
+                    adaptiveThreshold = false
+                    detectorParams.thresholdDB = db
+                } else {
+                    throw CLIError.missingValue(flag)
+                }
+            case "--stats": showStats = true
             case "--min-silence": builderParams.minSilenceDuration = Double(try value()) ?? builderParams.minSilenceDuration
             case "--min-speech": builderParams.minSpeechDuration = Double(try value()) ?? builderParams.minSpeechDuration
             case "--pad-before": builderParams.padBefore = Double(try value()) ?? builderParams.padBefore
@@ -65,7 +79,7 @@ struct CLI {
         )
 
         let started = Date()
-        let result = try await engine.process(url: inputURL)
+        let result = try await engine.process(url: inputURL, adaptiveThreshold: adaptiveThreshold)
         let elapsed = Date().timeIntervalSince(started)
 
         try result.fcpxml.write(to: outputURL, atomically: true, encoding: .utf8)
@@ -81,6 +95,12 @@ struct CLI {
             let tc = sony.startTimecode.map(String.init(describing:)) ?? "n/a"
             print("sony:      \(sony.deviceModelName ?? "unknown model"), start TC \(tc) (sidecar found; output stays zero-based)")
         }
+        if showStats {
+            let stats = result.stats
+            print("levels:    p5 \(db(stats.percentile(5)))  p15 \(db(stats.percentile(15)))  p50 \(db(stats.percentile(50)))  p85 \(db(stats.percentile(85)))  p95 \(db(stats.percentile(95)))")
+            print("           noise floor \(db(stats.noiseFloor)), speech \(db(stats.speechLevel)), suggested threshold \(db(stats.suggestedThresholdDB))")
+        }
+        print("threshold: \(db(result.appliedThresholdDB))\(adaptiveThreshold ? " (auto)" : "")")
         print("silences:  \(result.silences.count) detected, \(result.segments.count) segments kept")
         print("kept:      \(format(keptSeconds)) of \(format(sourceSeconds)) (cut \(format(sourceSeconds - keptSeconds)))")
         print("analysis:  \(String(format: "%.1f", elapsed))s")
@@ -92,6 +112,10 @@ struct CLI {
             process.arguments = [outputURL.path]
             try process.run()
         }
+    }
+
+    static func db(_ value: Float) -> String {
+        String(format: "%.1f dB", value)
     }
 
     static func format(_ seconds: Double) -> String {

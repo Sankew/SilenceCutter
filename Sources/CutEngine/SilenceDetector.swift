@@ -39,6 +39,17 @@ public struct SilenceDetector: Sendable {
     }
 
     public func detectSilences(in url: URL) async throws -> [Silence] {
+        let levels = try await windowLevels(in: url)
+        return Self.silences(
+            fromWindowLevels: levels,
+            windowDuration: parameters.windowDuration,
+            thresholdDB: parameters.thresholdDB
+        )
+    }
+
+    /// Per-window RMS levels in dBFS for the whole file — the raw material for
+    /// silence classification, level statistics, and waveform display.
+    public func windowLevels(in url: URL) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
         guard let audioTrack = try await asset.loadTracks(withMediaType: .audio).first else {
             throw CutEngineError.noAudioTrack(url)
@@ -49,6 +60,10 @@ public struct SilenceDetector: Sendable {
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true,
+            // Sony XAVC S stores big-endian PCM and AVAssetReader preserves
+            // source endianness unless told otherwise — request native LE
+            // explicitly or every sample arrives byte-swapped.
+            AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false,
             AVNumberOfChannelsKey: 1,
         ])
@@ -70,17 +85,21 @@ public struct SilenceDetector: Sendable {
 
         while let buffer = output.copyNextSampleBuffer() {
             guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
-            var length = 0
-            var pointer: UnsafeMutablePointer<CChar>?
-            guard CMBlockBufferGetDataPointer(
-                block, atOffset: 0, lengthAtOffsetOut: nil,
-                totalLengthOut: &length, dataPointerOut: &pointer
-            ) == kCMBlockBufferNoErr, let pointer else { continue }
-
+            // Sample buffers are not guaranteed contiguous; copy out rather
+            // than taking a data pointer (which only covers the first region).
+            let length = CMBlockBufferGetDataLength(block)
             let sampleCount = length / MemoryLayout<Float>.size
-            pointer.withMemoryRebound(to: Float.self, capacity: sampleCount) { floats in
-                carry.append(contentsOf: UnsafeBufferPointer(start: floats, count: sampleCount))
+            guard sampleCount > 0 else { continue }
+            var samples = [Float](repeating: 0, count: sampleCount)
+            let status = samples.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(
+                    block, atOffset: 0,
+                    dataLength: sampleCount * MemoryLayout<Float>.size,
+                    destination: $0.baseAddress!
+                )
             }
+            guard status == kCMBlockBufferNoErr else { continue }
+            carry.append(contentsOf: samples)
 
             var offset = 0
             while carry.count - offset >= windowSamples {
@@ -108,11 +127,7 @@ public struct SilenceDetector: Sendable {
             windowRMSdB.append(rms > 0 ? 20 * log10(rms) : -160)
         }
 
-        return Self.silences(
-            fromWindowLevels: windowRMSdB,
-            windowDuration: parameters.windowDuration,
-            thresholdDB: parameters.thresholdDB
-        )
+        return windowRMSdB
     }
 
     /// Pure conversion from per-window levels to silence intervals; separated for testability.

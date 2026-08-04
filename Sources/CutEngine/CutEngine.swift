@@ -21,11 +21,33 @@ public struct CutEngine: Sendable {
         public var fcpxml: String
         /// Sidecar metadata when a Sony C####M01.XML was found next to the clip.
         public var sonyMetadata: SonyClipMetadata?
+        /// Level distribution over the whole clip.
+        public var stats: AudioLevelStats
+        /// The threshold actually used (differs from the detector parameter
+        /// when adaptive thresholding is on).
+        public var appliedThresholdDB: Float
     }
 
-    public func process(url: URL, projectName: String? = nil) async throws -> Result {
+    /// - Parameter adaptiveThreshold: when true, the silence threshold is
+    ///   derived from the clip's own level distribution (noise floor vs speech
+    ///   level) instead of the fixed detector parameter — recommended, since
+    ///   mic/receiver/camera gain staging varies widely between setups.
+    public func process(
+        url: URL,
+        projectName: String? = nil,
+        adaptiveThreshold: Bool = false
+    ) async throws -> Result {
         let clip = try await Self.probe(url: url)
-        let silences = try await detector.detectSilences(in: url)
+        let levels = try await detector.windowLevels(in: url)
+        let stats = AudioLevelStats(windowLevels: levels)
+        let threshold = adaptiveThreshold
+            ? stats.suggestedThresholdDB
+            : detector.parameters.thresholdDB
+        let silences = SilenceDetector.silences(
+            fromWindowLevels: levels,
+            windowDuration: detector.parameters.windowDuration,
+            thresholdDB: threshold
+        )
         let segments = builder.segments(
             silences: silences,
             clipDuration: clip.frameRate.seconds(forFrames: clip.totalFrames),
@@ -40,7 +62,8 @@ public struct CutEngine: Sendable {
         let sony = try? SonyClipMetadata.parse(contentsOf: sidecar)
         return Result(
             clip: clip, silences: silences, segments: segments,
-            fcpxml: fcpxml, sonyMetadata: sony
+            fcpxml: fcpxml, sonyMetadata: sony,
+            stats: stats, appliedThresholdDB: threshold
         )
     }
 
