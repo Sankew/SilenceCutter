@@ -179,6 +179,14 @@ struct ContentView: View {
                         Text("Pad after")
                         slider($model.padAfter, in: 0...1, unit: "s")
                     }
+                    GridRow {
+                        Toggle(
+                            "Match wide-gamut (HDR) library",
+                            isOn: $model.wideGamutProject
+                        )
+                        .gridCellColumns(2)
+                        .help("Declares the project in Rec. 2020 so libraries set to Wide Gamut HDR import without a color processing warning. Your footage keeps its own color space either way.")
+                    }
                 }
                 .padding(.top, 8)
             }

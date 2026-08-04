@@ -81,6 +81,25 @@ import Testing
         #expect(xml.contains(#"<format id="r1" frameDuration="1001/30000s" width="2048" height="1080""#))
     }
 
+    @Test func wideGamutProjectUsesRec2020SequenceFormat() {
+        let xml = FCPXMLExporter().document(
+            clip: clip,
+            segments: [.init(startFrame: 0, frameCount: 30)],
+            options: .init(projectName: "P", wideGamutProject: true)
+        )
+        // Asset keeps its true Rec. 709 colorimetry...
+        #expect(xml.contains(#"<format id="r1" name="FFVideoFormat3840x2160p2997" frameDuration="1001/30000s" width="3840" height="2160" colorSpace="1-1-1 (Rec. 709)"/>"#))
+        // ...while the sequence declares a Rec. 2020 working space.
+        #expect(xml.contains(#"colorSpace="9-1-9 (Rec. 2020)""#))
+        #expect(xml.contains(#"<sequence format="r3""#))
+    }
+
+    @Test func defaultProjectStaysRec709() {
+        let xml = document(segments: [.init(startFrame: 0, frameCount: 30)])
+        #expect(!xml.contains("Rec. 2020"))
+        #expect(xml.contains(#"<sequence format="r1""#))
+    }
+
     @Test func stableUIDIsDeterministic() {
         let a = FCPXMLExporter.stableUID(for: clip)
         let b = FCPXMLExporter.stableUID(for: clip)

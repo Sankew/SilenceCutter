@@ -38,6 +38,9 @@ final class AppModel {
     // Tunable parameters (drive live recomputation).
     var autoThreshold = true
     var manualThresholdDB: Double = -45
+    /// Declare the project in Rec. 2020 to match Wide Gamut HDR libraries
+    /// (FCP's default library mode). Media colorimetry is unaffected.
+    var wideGamutProject = true
     var minSilenceDuration = 0.6
     var minSpeechDuration = 0.25
     var padBefore = 0.15
@@ -137,7 +140,10 @@ final class AppModel {
         return FCPXMLExporter().document(
             clip: clip,
             segments: segments,
-            options: .init(projectName: "\(clip.name) (cut)")
+            options: .init(
+                projectName: "\(clip.name) (cut)",
+                wideGamutProject: wideGamutProject
+            )
         )
     }
 }

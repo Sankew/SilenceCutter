@@ -44,10 +44,21 @@ public struct FCPXMLExporter: Sendable {
     public struct Options: Sendable {
         public var eventName: String
         public var projectName: String
+        /// When true the sequence (project) declares a Rec. 2020 working color
+        /// space, matching libraries set to Wide Gamut HDR color processing —
+        /// avoids FCP's "different color processing mode" import warning. The
+        /// asset keeps its true colorimetry either way; for SDR Rec. 709 media
+        /// the rendered appearance is identical.
+        public var wideGamutProject: Bool
 
-        public init(eventName: String = "SilenceCutter", projectName: String) {
+        public init(
+            eventName: String = "SilenceCutter",
+            projectName: String,
+            wideGamutProject: Bool = false
+        ) {
             self.eventName = eventName
             self.projectName = projectName
+            self.wideGamutProject = wideGamutProject
         }
     }
 
@@ -69,6 +80,14 @@ public struct FCPXMLExporter: Sendable {
             ? "\(clip.audioRate / 1000)k"
             : "\(clip.audioRate)"
 
+        // A separate format resource for the sequence when the project's
+        // working space differs from the media's.
+        let sequenceFormatID = options.wideGamutProject ? "r3" : "r1"
+        let wideGamutFormat = options.wideGamutProject ? """
+
+                <format id="r3"\(formatNameAttribute) frameDuration="\(rate.frameDurationString)" width="\(clip.width)" height="\(clip.height)" colorSpace="9-1-9 (Rec. 2020)"/>
+        """ : ""
+
         var spine = ""
         var offsetFrames = 0
         for (index, segment) in segments.enumerated() {
@@ -84,7 +103,7 @@ public struct FCPXMLExporter: Sendable {
         <!DOCTYPE fcpxml>
         <fcpxml version="1.13">
             <resources>
-                <format id="r1"\(formatNameAttribute) frameDuration="\(rate.frameDurationString)" width="\(clip.width)" height="\(clip.height)" colorSpace="1-1-1 (Rec. 709)"/>
+                <format id="r1"\(formatNameAttribute) frameDuration="\(rate.frameDurationString)" width="\(clip.width)" height="\(clip.height)" colorSpace="1-1-1 (Rec. 709)"/>\(wideGamutFormat)
                 <asset id="r2" name="\(Self.escaped(clip.name))" uid="\(Self.escaped(Self.stableUID(for: clip)))" start="0s" duration="\(rate.rationalTime(forFrames: clip.totalFrames))" hasVideo="1" format="r1" hasAudio="1" audioSources="1" audioChannels="\(clip.audioChannels)" audioRate="\(clip.audioRate)">
                     <media-rep kind="original-media" src="\(Self.escaped(src))"/>
                 </asset>
@@ -92,7 +111,7 @@ public struct FCPXMLExporter: Sendable {
             <library>
                 <event name="\(Self.escaped(options.eventName))">
                     <project name="\(Self.escaped(options.projectName))">
-                        <sequence format="r1" duration="\(rate.rationalTime(forFrames: totalDuration))" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="\(audioRateName)">
+                        <sequence format="\(sequenceFormatID)" duration="\(rate.rationalTime(forFrames: totalDuration))" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="\(audioRateName)">
                             <spine>
         \(spine)                    </spine>
                         </sequence>

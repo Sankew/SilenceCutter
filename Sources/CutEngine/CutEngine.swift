@@ -35,7 +35,8 @@ public struct CutEngine: Sendable {
     public func process(
         url: URL,
         projectName: String? = nil,
-        adaptiveThreshold: Bool = false
+        adaptiveThreshold: Bool = false,
+        wideGamutProject: Bool = false
     ) async throws -> Result {
         let clip = try await Self.probe(url: url)
         let levels = try await detector.windowLevels(in: url)
@@ -56,7 +57,10 @@ public struct CutEngine: Sendable {
         let fcpxml = FCPXMLExporter().document(
             clip: clip,
             segments: segments,
-            options: .init(projectName: projectName ?? "\(clip.name) (cut)")
+            options: .init(
+                projectName: projectName ?? "\(clip.name) (cut)",
+                wideGamutProject: wideGamutProject
+            )
         )
         let sidecar = SonyClipMetadata.sidecarURL(forMedia: url)
         let sony = try? SonyClipMetadata.parse(contentsOf: sidecar)

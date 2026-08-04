@@ -27,6 +27,8 @@ struct CLI {
               --min-speech <sec>    shortest speech worth keeping (default 0.25)
               --pad-before <sec>    keep-padding before speech (default 0.15)
               --pad-after <sec>     keep-padding after speech (default 0.25)
+              --wide-gamut          declare the project Rec. 2020 to match
+                                    Wide Gamut HDR libraries (no import warning)
               --open                open the result in Final Cut Pro
             """)
             return
@@ -41,6 +43,7 @@ struct CLI {
         var openInFCP = false
         var adaptiveThreshold = true
         var showStats = false
+        var wideGamut = false
 
         var index = 0
         while index < arguments.count {
@@ -77,6 +80,7 @@ struct CLI {
             case "--pad-before": builderParams.padBefore = Double(try value()) ?? builderParams.padBefore
             case "--pad-after": builderParams.padAfter = Double(try value()) ?? builderParams.padAfter
             case "--open": openInFCP = true
+            case "--wide-gamut": wideGamut = true
             default: throw CLIError.unknownFlag(flag)
             }
             index += 1
@@ -88,7 +92,11 @@ struct CLI {
         )
 
         let started = Date()
-        let result = try await engine.process(url: inputURL, adaptiveThreshold: adaptiveThreshold)
+        let result = try await engine.process(
+            url: inputURL,
+            adaptiveThreshold: adaptiveThreshold,
+            wideGamutProject: wideGamut
+        )
         let elapsed = Date().timeIntervalSince(started)
 
         try result.fcpxml.write(to: outputURL, atomically: true, encoding: .utf8)
