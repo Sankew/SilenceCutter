@@ -86,6 +86,25 @@ struct ContentView: View {
                     VideoPlayer(player: player)
                         .frame(minHeight: 180, maxHeight: 260)
                         .padding(.horizontal)
+                    HStack {
+                        Button {
+                            model.togglePlayback()
+                        } label: {
+                            Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                        }
+                        .help("Play/pause (Space)")
+                        Picker("", selection: $model.previewEdited) {
+                            Text("Edited").tag(true)
+                            Text("Original").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 170)
+                        .help("Preview the finished edit (cuts skipped) or the raw clip")
+                        Spacer()
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 4)
                 }
                 WaveformView(
                     levels: model.levels,
@@ -93,7 +112,9 @@ struct ContentView: View {
                     thresholdDB: model.appliedThresholdDB,
                     segments: model.segments,
                     frameRate: clip.frameRate,
-                    totalDuration: model.sourceDuration
+                    totalDuration: model.sourceDuration,
+                    playheadFrame: model.playheadSourceFrame,
+                    onSeek: { model.seekToSourceSeconds($0) }
                 )
                 .frame(minHeight: 100)
                 .padding(.horizontal)

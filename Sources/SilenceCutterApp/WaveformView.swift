@@ -10,6 +10,8 @@ struct WaveformView: View {
     var segments: [CutListBuilder.Segment]
     var frameRate: FrameRate
     var totalDuration: Double
+    var playheadFrame: Int?
+    var onSeek: ((Double) -> Void)?
 
     /// Maps dBFS to 0...1 height (floor at -80 dB).
     private func height(forDB db: Float) -> CGFloat {
@@ -18,6 +20,19 @@ struct WaveformView: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            canvas
+                .gesture(
+                    SpatialTapGesture().onEnded { value in
+                        guard totalDuration > 0, geometry.size.width > 0 else { return }
+                        let fraction = min(max(0, value.location.x / geometry.size.width), 1)
+                        onSeek?(fraction * totalDuration)
+                    }
+                )
+        }
+    }
+
+    private var canvas: some View {
         Canvas { context, size in
             guard !levels.isEmpty, totalDuration > 0 else { return }
 
@@ -71,6 +86,16 @@ struct WaveformView: View {
                 line.move(to: CGPoint(x: 0, y: y))
                 line.addLine(to: CGPoint(x: size.width, y: y))
                 context.stroke(line, with: .color(.orange.opacity(0.7)), style: .init(dash: [4, 3]))
+            }
+
+            // Playhead.
+            if let playheadFrame {
+                let time = frameRate.seconds(forFrames: playheadFrame)
+                let x = size.width * time / totalDuration
+                var line = Path()
+                line.move(to: CGPoint(x: x, y: 0))
+                line.addLine(to: CGPoint(x: x, y: size.height))
+                context.stroke(line, with: .color(.red), lineWidth: 1.5)
             }
         }
         .accessibilityLabel("Audio waveform with kept segments highlighted")

@@ -1,3 +1,4 @@
+import CoreMedia
 import Foundation
 
 /// An exact video frame rate expressed as a rational number of frames per second,
@@ -64,6 +65,12 @@ public struct FrameRate: Hashable, Sendable {
 
     public func seconds(forFrames frames: Int) -> Double {
         Double(frames) / fps
+    }
+
+    /// Exact CMTime for a frame count (value = frames x fps denominator over
+    /// timescale = fps numerator), losslessly on the frame grid.
+    public func cmTime(forFrames frames: Int) -> CMTime {
+        CMTime(value: Int64(frames * fpsDenominator), timescale: Int32(fpsNumerator))
     }
 
     /// Matches a measured frame duration (as a rational) to a known exact rate,

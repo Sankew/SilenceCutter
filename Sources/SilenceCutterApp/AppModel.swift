@@ -4,13 +4,15 @@ import Foundation
 import Observation
 
 /// UI state and the live recomputation pipeline. The expensive work (probing
-/// the clip, reading audio levels) happens once per loaded clip; everything
-/// the sliders touch — threshold, silence classification, cut list — is pure
-/// math over the cached window levels and recomputes instantly.
+/// the clip, reading audio levels, transcription) happens once per loaded
+/// clip; everything the controls touch — threshold, silence classification,
+/// cut list, retake choices — is pure math over cached data and recomputes
+/// instantly.
 @MainActor
 @Observable
 final class AppModel {
-    // Loaded clip state (set once per file).
+    // MARK: - Loaded clip state (set once per file)
+
     private(set) var clip: SourceClip?
     private(set) var levels: [Float] = []
     private(set) var stats: AudioLevelStats?
@@ -18,7 +20,8 @@ final class AppModel {
     private(set) var isLoading = false
     var errorMessage: String?
 
-    // Transcription state.
+    // MARK: - Transcription
+
     enum TranscriptState: Equatable {
         case none
         case working(String)
@@ -29,12 +32,26 @@ final class AppModel {
     private(set) var transcript: [TranscriptWord] = []
     private var transcriptionTask: Task<Void, Never>?
 
-    // Text-based cuts: explicit frame ranges removed via transcript selection.
+    // MARK: - Cuts
+
     private(set) var manualCutRanges: [Range<Int>] = []
     private var manualCutUndoStack: [[Range<Int>]] = []
 
-    /// Playback preview of the source clip.
+    // MARK: - Playback preview
+
     private(set) var player: AVPlayer?
+    /// True: play the edit (cuts skipped); false: play the raw source.
+    var previewEdited = true {
+        didSet { applyPreviewMode() }
+    }
+    private(set) var playheadSourceFrame: Int?
+    private(set) var isPlaying = false
+    private var sourceAsset: AVURLAsset?
+    private var editTimeline = EditTimeline(segments: [])
+    private var compositionSegments: [CutListBuilder.Segment] = []
+    private var timeObserver: (player: AVPlayer, token: Any)?
+
+    // MARK: - Presets & tunables (persisted)
 
     enum Preset: String, CaseIterable, Identifiable {
         case gentle = "Gentle"
@@ -54,19 +71,18 @@ final class AppModel {
         }
     }
 
-    // Tunable parameters (drive live recomputation).
-    var autoThreshold = true
-    var manualThresholdDB: Double = -45
-    /// Declare the project in Rec. 2020 to match Wide Gamut HDR libraries
-    /// (FCP's default library mode). Media colorimetry is unaffected.
-    var wideGamutProject = true
-    var minSilenceDuration = 0.6
-    var minSpeechDuration = 0.25
-    var padBefore = 0.15
-    var padAfter = 0.25
+    var autoThreshold = true { didSet { persistSettings() } }
+    var manualThresholdDB: Double = -45 { didSet { persistSettings() } }
+    var minSilenceDuration = 0.6 { didSet { persistSettings() } }
+    var minSpeechDuration = 0.25 { didSet { persistSettings() } }
+    var padBefore = 0.15 { didSet { persistSettings() } }
+    var padAfter = 0.25 { didSet { persistSettings() } }
+    var wideGamutProject = true { didSet { persistSettings() } }
+    var autoPickRetakes = true { didSet { persistSettings() } }
 
     var preset: Preset = .balanced {
         didSet {
+            persistSettings()
             guard let params = preset.parameters else { return }
             applyingPreset = true
             minSilenceDuration = params.minSilenceDuration
@@ -76,9 +92,52 @@ final class AppModel {
             applyingPreset = false
         }
     }
-    /// Guards against slider writes triggered by preset application
-    /// bouncing the preset back to .custom.
-    private var applyingPreset = false
+    @ObservationIgnored private var applyingPreset = false
+    @ObservationIgnored private var restoringSettings = false
+
+    let windowDuration = 0.02
+
+    init() {
+        restoreSettings()
+    }
+
+    // MARK: - Settings persistence
+
+    private func restoreSettings() {
+        restoringSettings = true
+        defer { restoringSettings = false }
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: "settings.v1.saved") != nil else { return }
+        autoThreshold = defaults.bool(forKey: "settings.v1.autoThreshold")
+        manualThresholdDB = defaults.double(forKey: "settings.v1.manualThresholdDB")
+        minSilenceDuration = defaults.double(forKey: "settings.v1.minSilence")
+        minSpeechDuration = defaults.double(forKey: "settings.v1.minSpeech")
+        padBefore = defaults.double(forKey: "settings.v1.padBefore")
+        padAfter = defaults.double(forKey: "settings.v1.padAfter")
+        wideGamutProject = defaults.bool(forKey: "settings.v1.wideGamut")
+        autoPickRetakes = defaults.bool(forKey: "settings.v1.autoPickRetakes")
+        // Preset last: applying a named preset rewrites the sliders to the
+        // same stored values; custom leaves them untouched.
+        if let raw = defaults.string(forKey: "settings.v1.preset"),
+           let saved = Preset(rawValue: raw) {
+            preset = saved
+        }
+    }
+
+    private func persistSettings() {
+        guard !restoringSettings else { return }
+        let defaults = UserDefaults.standard
+        defaults.set(true, forKey: "settings.v1.saved")
+        defaults.set(autoThreshold, forKey: "settings.v1.autoThreshold")
+        defaults.set(manualThresholdDB, forKey: "settings.v1.manualThresholdDB")
+        defaults.set(minSilenceDuration, forKey: "settings.v1.minSilence")
+        defaults.set(minSpeechDuration, forKey: "settings.v1.minSpeech")
+        defaults.set(padBefore, forKey: "settings.v1.padBefore")
+        defaults.set(padAfter, forKey: "settings.v1.padAfter")
+        defaults.set(wideGamutProject, forKey: "settings.v1.wideGamut")
+        defaults.set(autoPickRetakes, forKey: "settings.v1.autoPickRetakes")
+        defaults.set(preset.rawValue, forKey: "settings.v1.preset")
+    }
 
     /// Call from slider bindings: any manual parameter change means custom.
     func noteManualParameterChange() {
@@ -87,7 +146,7 @@ final class AppModel {
         }
     }
 
-    let windowDuration = 0.02
+    // MARK: - Derived pipeline
 
     var appliedThresholdDB: Float {
         if autoThreshold, let stats {
@@ -118,24 +177,92 @@ final class AppModel {
             clipDuration: clip.frameRate.seconds(forFrames: clip.totalFrames),
             frameRate: clip.frameRate
         )
-        return CutListBuilder.subtracting(manualCutRanges, from: base)
+        return CutListBuilder.subtracting(
+            manualCutRanges + retakeCutRanges,
+            from: base
+        )
+    }
+
+    var sourceDuration: Double {
+        guard let clip else { return 0 }
+        return clip.frameRate.seconds(forFrames: clip.totalFrames)
+    }
+
+    var keptDuration: Double {
+        guard let clip else { return 0 }
+        let frames = segments.reduce(0) { $0 + $1.frameCount }
+        return clip.frameRate.seconds(forFrames: frames)
+    }
+
+    // MARK: - Sentences & retakes
+
+    var sentences: [TranscriptSentence] {
+        guard let clip else { return [] }
+        return SentenceGrouper.sentences(from: transcript, frameRate: clip.frameRate)
+    }
+
+    var retakeGroups: [RetakeGroup] {
+        RetakeDetector.groups(in: sentences)
+    }
+
+    private(set) var preferredTakes: [Int: Int] = [:]
+
+    private func chosenTakeID(for group: RetakeGroup) -> Int {
+        if let preferred = preferredTakes[group.id],
+           group.sentenceIDs.contains(preferred) {
+            return preferred
+        }
+        return group.sentenceIDs.last ?? -1
+    }
+
+    /// Frame ranges removed because they are non-chosen takes.
+    private var retakeCutRanges: [Range<Int>] {
+        guard autoPickRetakes else { return [] }
+        let byID = Dictionary(uniqueKeysWithValues: sentences.map { ($0.id, $0) })
+        return retakeGroups.flatMap { group -> [Range<Int>] in
+            let chosen = chosenTakeID(for: group)
+            return group.sentenceIDs
+                .filter { $0 != chosen }
+                .compactMap { byID[$0]?.frameRange() }
+        }
+    }
+
+    /// Take badge info for a sentence, if it belongs to a retake group.
+    func takeInfo(_ sentence: TranscriptSentence) -> (index: Int, count: Int, chosen: Bool)? {
+        for group in retakeGroups {
+            if let position = group.sentenceIDs.firstIndex(of: sentence.id) {
+                return (
+                    index: position + 1,
+                    count: group.sentenceIDs.count,
+                    chosen: chosenTakeID(for: group) == sentence.id
+                )
+            }
+        }
+        return nil
+    }
+
+    /// Makes this sentence the kept take of its group.
+    func preferTake(_ sentence: TranscriptSentence) {
+        guard let group = retakeGroups.first(where: {
+            $0.sentenceIDs.contains(sentence.id)
+        }) else { return }
+        preferredTakes[group.id] = sentence.id
     }
 
     // MARK: - Text-based cuts
 
-    /// Cuts the time span covered by a run of selected words.
-    func cutWords(_ words: [TranscriptWord]) {
-        guard let first = words.first, let last = words.last else { return }
+    func cutSentences(_ selected: [TranscriptSentence]) {
+        guard !selected.isEmpty else { return }
         manualCutUndoStack.append(manualCutRanges)
-        manualCutRanges.append(first.startFrame..<max(last.endFrame, first.startFrame + 1))
+        manualCutRanges.append(contentsOf: selected.map { $0.frameRange() })
     }
 
-    /// Restores any manual cuts overlapping the selected words.
-    func restoreWords(_ words: [TranscriptWord]) {
-        guard let first = words.first, let last = words.last else { return }
-        let span = first.startFrame..<max(last.endFrame, first.startFrame + 1)
+    func restoreSentences(_ selected: [TranscriptSentence]) {
+        guard !selected.isEmpty else { return }
         manualCutUndoStack.append(manualCutRanges)
-        manualCutRanges.removeAll { $0.overlaps(span) }
+        manualCutRanges.removeAll { range in
+            selected.contains { range.overlaps($0.frameRange()) }
+        }
     }
 
     func undoManualCut() {
@@ -145,29 +272,6 @@ final class AppModel {
 
     var canUndoManualCut: Bool { !manualCutUndoStack.isEmpty }
 
-    /// The transcript grouped into sentence rows for the editing list.
-    var sentences: [TranscriptSentence] {
-        guard let clip else { return [] }
-        return SentenceGrouper.sentences(from: transcript, frameRate: clip.frameRate)
-    }
-
-    /// Cuts each selected sentence's span (one undo step for the batch).
-    func cutSentences(_ selected: [TranscriptSentence]) {
-        guard !selected.isEmpty else { return }
-        manualCutUndoStack.append(manualCutRanges)
-        manualCutRanges.append(contentsOf: selected.map { $0.frameRange() })
-    }
-
-    /// Restores manual cuts overlapping the selected sentences.
-    func restoreSentences(_ selected: [TranscriptSentence]) {
-        guard !selected.isEmpty else { return }
-        manualCutUndoStack.append(manualCutRanges)
-        manualCutRanges.removeAll { range in
-            selected.contains { range.overlaps($0.frameRange()) }
-        }
-    }
-
-    /// Whether a sentence is inside a manual (text-selection) cut.
     func isManuallyCut(_ sentence: TranscriptSentence) -> Bool {
         manualCutRanges.contains { $0.overlaps(sentence.frameRange()) }
     }
@@ -180,21 +284,161 @@ final class AppModel {
         }
     }
 
-    /// Timecode label for a sentence's start, e.g. "1:07".
     func timecode(_ sentence: TranscriptSentence) -> String {
         guard let clip else { return "" }
         let total = Int(clip.frameRate.seconds(forFrames: sentence.startFrame).rounded())
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
-    /// Seeks the preview player to a sentence.
+    // MARK: - Playback
+
+    /// The sentence under the playhead (for highlight and scroll-follow).
+    var currentSentenceID: Int? {
+        guard let frame = playheadSourceFrame else { return nil }
+        return sentences.first {
+            $0.frameRange().contains(frame)
+        }?.id
+    }
+
+    func togglePlayback() {
+        guard let player else { return }
+        if isPlaying {
+            player.pause()
+        } else {
+            if previewEdited { refreshEditedItemIfStale() }
+            player.play()
+        }
+    }
+
     func seek(to sentence: TranscriptSentence) {
+        seek(toSourceFrame: sentence.startFrame)
+    }
+
+    func seekToSourceSeconds(_ seconds: Double) {
         guard let clip else { return }
-        let seconds = clip.frameRate.seconds(forFrames: sentence.startFrame)
-        player?.seek(
-            to: CMTime(seconds: seconds, preferredTimescale: 30_000),
-            toleranceBefore: .zero, toleranceAfter: .zero
-        )
+        seek(toSourceFrame: clip.frameRate.frameFloor(seconds: seconds))
+    }
+
+    private func seek(toSourceFrame frame: Int) {
+        guard let clip, let player else { return }
+        let time: CMTime
+        if previewEdited {
+            refreshEditedItemIfStale()
+            time = clip.frameRate.cmTime(
+                forFrames: editTimeline.editedFrame(forSourceFrame: frame)
+            )
+        } else {
+            time = clip.frameRate.cmTime(forFrames: frame)
+        }
+        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        playheadSourceFrame = frame
+    }
+
+    /// Rebuilds the edited-preview composition when the cut list changed.
+    private func refreshEditedItemIfStale() {
+        guard previewEdited, let clip, let asset = sourceAsset, let player else { return }
+        let current = segments
+        guard current != compositionSegments else { return }
+
+        let resumeFrame = playheadSourceFrame
+        let composition = AVMutableComposition()
+        for segment in current {
+            let range = CMTimeRange(
+                start: clip.frameRate.cmTime(forFrames: segment.startFrame),
+                duration: clip.frameRate.cmTime(forFrames: segment.frameCount)
+            )
+            try? composition.insertTimeRange(range, of: asset, at: composition.duration)
+        }
+        compositionSegments = current
+        editTimeline = EditTimeline(segments: current)
+        player.replaceCurrentItem(with: AVPlayerItem(asset: composition))
+        if let resumeFrame {
+            let edited = editTimeline.editedFrame(forSourceFrame: resumeFrame)
+            player.seek(
+                to: clip.frameRate.cmTime(forFrames: edited),
+                toleranceBefore: .zero, toleranceAfter: .zero
+            )
+        }
+    }
+
+    private func applyPreviewMode() {
+        guard let player, let asset = sourceAsset, let clip else { return }
+        let resumeFrame = playheadSourceFrame
+        if previewEdited {
+            compositionSegments = []  // force rebuild
+            refreshEditedItemIfStale()
+        } else {
+            player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+            if let resumeFrame {
+                player.seek(
+                    to: clip.frameRate.cmTime(forFrames: resumeFrame),
+                    toleranceBefore: .zero, toleranceAfter: .zero
+                )
+            }
+        }
+    }
+
+    private func attachTimeObserver(to player: AVPlayer) {
+        if let existing = timeObserver {
+            existing.player.removeTimeObserver(existing.token)
+        }
+        let interval = CMTime(value: 1, timescale: 10)
+        let token = player.addPeriodicTimeObserver(
+            forInterval: interval, queue: .main
+        ) { [weak self] time in
+            MainActor.assumeIsolated {
+                self?.updatePlayhead(time)
+            }
+        }
+        timeObserver = (player, token)
+    }
+
+    private func updatePlayhead(_ time: CMTime) {
+        guard let clip else { return }
+        isPlaying = (player?.rate ?? 0) != 0
+        let frame = clip.frameRate.frameFloor(seconds: max(0, time.seconds))
+        playheadSourceFrame = previewEdited
+            ? editTimeline.sourceFrame(forEditedFrame: frame)
+            : frame
+    }
+
+    // MARK: - Loading & export
+
+    func load(url: URL) async {
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
+        do {
+            let probed = try await CutEngine.probe(url: url)
+            let detector = SilenceDetector(parameters: .init(windowDuration: windowDuration))
+            let windowLevels = try await detector.windowLevels(in: url)
+            clip = probed
+            levels = windowLevels
+            stats = AudioLevelStats(windowLevels: windowLevels)
+            sony = try? SonyClipMetadata.parse(
+                contentsOf: SonyClipMetadata.sidecarURL(forMedia: url)
+            )
+            manualCutRanges = []
+            manualCutUndoStack = []
+            preferredTakes = [:]
+            playheadSourceFrame = nil
+            compositionSegments = []
+            let asset = AVURLAsset(url: url)
+            sourceAsset = asset
+            let newPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            player = newPlayer
+            attachTimeObserver(to: newPlayer)
+            if previewEdited {
+                refreshEditedItemIfStale()
+            }
+            startTranscription(url: url, frameRate: probed.frameRate)
+        } catch {
+            errorMessage = String(describing: error)
+            clip = nil
+            levels = []
+            stats = nil
+            sony = nil
+        }
     }
 
     private func startTranscription(url: URL, frameRate: FrameRate) {
@@ -219,44 +463,6 @@ final class AppModel {
                 guard !Task.isCancelled else { return }
                 transcriptState = .failed(String(describing: error))
             }
-        }
-    }
-
-    var sourceDuration: Double {
-        guard let clip else { return 0 }
-        return clip.frameRate.seconds(forFrames: clip.totalFrames)
-    }
-
-    var keptDuration: Double {
-        guard let clip else { return 0 }
-        let frames = segments.reduce(0) { $0 + $1.frameCount }
-        return clip.frameRate.seconds(forFrames: frames)
-    }
-
-    func load(url: URL) async {
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-        do {
-            let probed = try await CutEngine.probe(url: url)
-            let detector = SilenceDetector(parameters: .init(windowDuration: windowDuration))
-            let windowLevels = try await detector.windowLevels(in: url)
-            clip = probed
-            levels = windowLevels
-            stats = AudioLevelStats(windowLevels: windowLevels)
-            sony = try? SonyClipMetadata.parse(
-                contentsOf: SonyClipMetadata.sidecarURL(forMedia: url)
-            )
-            manualCutRanges = []
-            manualCutUndoStack = []
-            player = AVPlayer(url: url)
-            startTranscription(url: url, frameRate: probed.frameRate)
-        } catch {
-            errorMessage = String(describing: error)
-            clip = nil
-            levels = []
-            stats = nil
-            sony = nil
         }
     }
 

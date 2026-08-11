@@ -39,6 +39,12 @@ struct TranscriptView: View {
     private var header: some View {
         HStack {
             Text("Transcript").font(.headline)
+            if !model.retakeGroups.isEmpty {
+                Toggle("Auto-pick takes", isOn: $model.autoPickRetakes)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .help("Detects repeated lines and keeps only the last take; click a take badge to keep a different one")
+            }
             Spacer()
             if !selection.isEmpty {
                 Text("\(selection.count) selected")
@@ -62,10 +68,19 @@ struct TranscriptView: View {
     }
 
     private var sentenceList: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                ForEach(model.sentences) { sentence in
-                    row(sentence)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(model.sentences) { sentence in
+                        row(sentence).id(sentence.id)
+                    }
+                }
+            }
+            .onChange(of: model.currentSentenceID) { _, id in
+                // Follow playback, but never fight a user who is selecting.
+                guard model.isPlaying, let id else { return }
+                withAnimation(.easeOut(duration: 0.15)) {
+                    proxy.scrollTo(id, anchor: .center)
                 }
             }
         }
@@ -82,13 +97,41 @@ struct TranscriptView: View {
             }
             selection = []
         }
+        .onKeyPress(.space) {
+            model.togglePlayback()
+            return .handled
+        }
+        .onKeyPress(.upArrow) {
+            moveSelection(by: -1)
+            return .handled
+        }
+        .onKeyPress(.downArrow) {
+            moveSelection(by: 1)
+            return .handled
+        }
         .task { focused = true }
+    }
+
+    private func moveSelection(by delta: Int) {
+        let sentences = model.sentences
+        guard !sentences.isEmpty else { return }
+        let currentIndex = anchor.flatMap { id in
+            sentences.firstIndex { $0.id == id }
+        }
+        let next = ((currentIndex ?? -delta) + delta)
+            .clamped(to: 0...(sentences.count - 1))
+        let sentence = sentences[next]
+        selection = [sentence.id]
+        anchor = sentence.id
+        model.seek(to: sentence)
     }
 
     private func row(_ sentence: TranscriptSentence) -> some View {
         let manuallyCut = model.isManuallyCut(sentence)
         let kept = model.isKept(sentence)
         let isSelected = selection.contains(sentence.id)
+        let isCurrent = model.currentSentenceID == sentence.id
+        let take = model.takeInfo(sentence)
 
         return HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(model.timecode(sentence))
@@ -107,6 +150,28 @@ struct TranscriptView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .multilineTextAlignment(.leading)
 
+            if let take {
+                Button {
+                    model.preferTake(sentence)
+                } label: {
+                    Text("Take \(take.index)/\(take.count)")
+                        .font(.caption2.weight(take.chosen ? .semibold : .regular))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(
+                                take.chosen
+                                    ? Color.green.opacity(0.25)
+                                    : Color.secondary.opacity(0.15)
+                            )
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(take.chosen
+                    ? "This take is kept"
+                    : "Click to keep this take instead")
+            }
+
             if manuallyCut {
                 Image(systemName: "scissors")
                     .font(.caption)
@@ -118,7 +183,11 @@ struct TranscriptView: View {
         .padding(.horizontal, 6)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(isSelected ? Color.accentColor.opacity(0.22) : .clear)
+                .fill(
+                    isSelected
+                        ? Color.accentColor.opacity(0.22)
+                        : isCurrent ? Color.accentColor.opacity(0.08) : .clear
+                )
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -140,5 +209,11 @@ struct TranscriptView: View {
                 model.seek(to: sentence)
             }
         }
+    }
+}
+
+extension Int {
+    func clamped(to range: ClosedRange<Int>) -> Int {
+        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }
