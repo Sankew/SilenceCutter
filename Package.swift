@@ -10,9 +10,15 @@ let package = Package(
         .library(name: "CutEngine", targets: ["CutEngine"]),
         .executable(name: "cutcli", targets: ["cutcli"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/argmaxinc/WhisperKit", from: "1.0.0"),
+    ],
     targets: [
         .target(
             name: "CutEngine",
+            dependencies: [
+                .product(name: "WhisperKit", package: "WhisperKit"),
+            ],
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
             ],

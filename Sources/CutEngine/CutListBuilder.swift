@@ -114,4 +114,38 @@ public struct CutListBuilder: Sendable {
             return Segment(startFrame: startFrame, frameCount: endFrame - startFrame)
         }
     }
+
+    /// Removes explicit frame ranges (e.g. text-selection cuts) from a segment
+    /// list, splitting segments where a removal lands inside one. Removals may
+    /// overlap each other and the segments arbitrarily.
+    public static func subtracting(
+        _ removals: [Range<Int>],
+        from segments: [Segment]
+    ) -> [Segment] {
+        guard !removals.isEmpty else { return segments }
+        let sorted = removals.sorted { $0.lowerBound < $1.lowerBound }
+        var result: [Segment] = []
+        for segment in segments {
+            var pieces: [Range<Int>] = [
+                segment.startFrame..<(segment.startFrame + segment.frameCount)
+            ]
+            for removal in sorted {
+                pieces = pieces.flatMap { piece -> [Range<Int>] in
+                    guard removal.overlaps(piece) else { return [piece] }
+                    var kept: [Range<Int>] = []
+                    if removal.lowerBound > piece.lowerBound {
+                        kept.append(piece.lowerBound..<removal.lowerBound)
+                    }
+                    if removal.upperBound < piece.upperBound {
+                        kept.append(removal.upperBound..<piece.upperBound)
+                    }
+                    return kept
+                }
+            }
+            result.append(contentsOf: pieces.map {
+                Segment(startFrame: $0.lowerBound, frameCount: $0.count)
+            })
+        }
+        return result
+    }
 }

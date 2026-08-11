@@ -89,6 +89,28 @@ import Testing
         }
     }
 
+    @Test func subtractingSplitsSegmentsAroundRemovals() {
+        let segments = [CutListBuilder.Segment(startFrame: 0, frameCount: 100)]
+        // Removal in the middle splits into two.
+        #expect(CutListBuilder.subtracting([40..<60], from: segments) == [
+            .init(startFrame: 0, frameCount: 40),
+            .init(startFrame: 60, frameCount: 40),
+        ])
+        // Removal covering the whole segment deletes it.
+        #expect(CutListBuilder.subtracting([0..<100], from: segments).isEmpty)
+        // Removal overlapping the leading edge trims it.
+        #expect(CutListBuilder.subtracting([-10..<25], from: segments) == [
+            .init(startFrame: 25, frameCount: 75),
+        ])
+        // Non-overlapping removal changes nothing.
+        #expect(CutListBuilder.subtracting([200..<300], from: segments) == segments)
+        // Overlapping removals compose.
+        #expect(CutListBuilder.subtracting([10..<30, 20..<50], from: segments) == [
+            .init(startFrame: 0, frameCount: 10),
+            .init(startFrame: 50, frameCount: 50),
+        ])
+    }
+
     @Test func emptyClipYieldsNoSegments() {
         // Clip that is entirely one long silence.
         let segments = builder.segments(

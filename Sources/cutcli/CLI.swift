@@ -30,6 +30,8 @@ struct CLI {
               --wide-gamut          declare the project Rec. 2020 to match
                                     Wide Gamut HDR libraries (no import warning)
               --open                open the result in Final Cut Pro
+              --transcribe          also transcribe (on-device Whisper) and
+                                    print the word-level transcript
             """)
             return
         }
@@ -44,6 +46,7 @@ struct CLI {
         var adaptiveThreshold = true
         var showStats = false
         var wideGamut = false
+        var transcribe = false
 
         var index = 0
         while index < arguments.count {
@@ -81,6 +84,7 @@ struct CLI {
             case "--pad-after": builderParams.padAfter = Double(try value()) ?? builderParams.padAfter
             case "--open": openInFCP = true
             case "--wide-gamut": wideGamut = true
+            case "--transcribe": transcribe = true
             default: throw CLIError.unknownFlag(flag)
             }
             index += 1
@@ -125,6 +129,24 @@ struct CLI {
         print("kept:      \(format(keptSeconds)) of \(format(sourceSeconds)) (cut \(format(sourceSeconds - keptSeconds)))")
         print("analysis:  \(String(format: "%.1f", elapsed))s")
         print("output:    \(outputURL.path)")
+
+        if transcribe {
+            let words = try await TranscriptionEngine().transcribe(
+                url: inputURL,
+                frameRate: result.clip.frameRate,
+                progress: { print("…\($0)") }
+            )
+            print("transcript (\(words.count) words):")
+            var line = ""
+            for word in words {
+                line += (line.isEmpty ? "" : " ") + word.text
+                if line.count > 72 {
+                    print("  \(line)")
+                    line = ""
+                }
+            }
+            if !line.isEmpty { print("  \(line)") }
+        }
 
         if openInFCP {
             let process = Process()

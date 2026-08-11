@@ -23,6 +23,6 @@ struct SilenceCutterApp: App {
         WindowGroup("SilenceCutter") {
             ContentView()
         }
-        .defaultSize(width: 900, height: 560)
+        .defaultSize(width: 1240, height: 700)
     }
 }

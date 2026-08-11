@@ -1,3 +1,4 @@
+import AVFoundation
 import CutEngine
 import Foundation
 import Observation
@@ -16,6 +17,24 @@ final class AppModel {
     private(set) var sony: SonyClipMetadata?
     private(set) var isLoading = false
     var errorMessage: String?
+
+    // Transcription state.
+    enum TranscriptState: Equatable {
+        case none
+        case working(String)
+        case ready
+        case failed(String)
+    }
+    private(set) var transcriptState: TranscriptState = .none
+    private(set) var transcript: [TranscriptWord] = []
+    private var transcriptionTask: Task<Void, Never>?
+
+    // Text-based cuts: explicit frame ranges removed via transcript selection.
+    private(set) var manualCutRanges: [Range<Int>] = []
+    private var manualCutUndoStack: [[Range<Int>]] = []
+
+    /// Playback preview of the source clip.
+    private(set) var player: AVPlayer?
 
     enum Preset: String, CaseIterable, Identifiable {
         case gentle = "Gentle"
@@ -94,11 +113,84 @@ final class AppModel {
             padBefore: padBefore,
             padAfter: padAfter
         ))
-        return builder.segments(
+        let base = builder.segments(
             silences: silences,
             clipDuration: clip.frameRate.seconds(forFrames: clip.totalFrames),
             frameRate: clip.frameRate
         )
+        return CutListBuilder.subtracting(manualCutRanges, from: base)
+    }
+
+    // MARK: - Text-based cuts
+
+    /// Cuts the time span covered by a run of selected words.
+    func cutWords(_ words: [TranscriptWord]) {
+        guard let first = words.first, let last = words.last else { return }
+        manualCutUndoStack.append(manualCutRanges)
+        manualCutRanges.append(first.startFrame..<max(last.endFrame, first.startFrame + 1))
+    }
+
+    /// Restores any manual cuts overlapping the selected words.
+    func restoreWords(_ words: [TranscriptWord]) {
+        guard let first = words.first, let last = words.last else { return }
+        let span = first.startFrame..<max(last.endFrame, first.startFrame + 1)
+        manualCutUndoStack.append(manualCutRanges)
+        manualCutRanges.removeAll { $0.overlaps(span) }
+    }
+
+    func undoManualCut() {
+        guard let previous = manualCutUndoStack.popLast() else { return }
+        manualCutRanges = previous
+    }
+
+    var canUndoManualCut: Bool { !manualCutUndoStack.isEmpty }
+
+    /// Whether a word is inside a manual (text-selection) cut.
+    func isManuallycut(_ word: TranscriptWord) -> Bool {
+        manualCutRanges.contains { $0.overlaps(word.frameRange()) }
+    }
+
+    /// Whether a word survives into the exported timeline.
+    func isKept(_ word: TranscriptWord) -> Bool {
+        let mid = (word.startFrame + word.endFrame) / 2
+        return segments.contains {
+            mid >= $0.startFrame && mid < $0.startFrame + $0.frameCount
+        }
+    }
+
+    /// Seeks the preview player to a word.
+    func seek(to word: TranscriptWord) {
+        guard let clip else { return }
+        let seconds = clip.frameRate.seconds(forFrames: word.startFrame)
+        player?.seek(
+            to: CMTime(seconds: seconds, preferredTimescale: 30_000),
+            toleranceBefore: .zero, toleranceAfter: .zero
+        )
+    }
+
+    private func startTranscription(url: URL, frameRate: FrameRate) {
+        transcriptionTask?.cancel()
+        transcript = []
+        transcriptState = .working("Preparing…")
+        transcriptionTask = Task {
+            do {
+                let words = try await TranscriptionEngine().transcribe(
+                    url: url,
+                    frameRate: frameRate,
+                    progress: { message in
+                        Task { @MainActor [weak self] in
+                            self?.transcriptState = .working(message)
+                        }
+                    }
+                )
+                guard !Task.isCancelled else { return }
+                transcript = words
+                transcriptState = .ready
+            } catch {
+                guard !Task.isCancelled else { return }
+                transcriptState = .failed(String(describing: error))
+            }
+        }
     }
 
     var sourceDuration: Double {
@@ -126,6 +218,10 @@ final class AppModel {
             sony = try? SonyClipMetadata.parse(
                 contentsOf: SonyClipMetadata.sidecarURL(forMedia: url)
             )
+            manualCutRanges = []
+            manualCutUndoStack = []
+            player = AVPlayer(url: url)
+            startTranscription(url: url, frameRate: probed.frameRate)
         } catch {
             errorMessage = String(describing: error)
             clip = nil

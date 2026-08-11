@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import CutEngine
 import SwiftUI
 import UniformTypeIdentifiers
@@ -78,25 +79,36 @@ struct ContentView: View {
     // MARK: - Editor
 
     private func editor(clip: SourceClip) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header(clip: clip)
-            WaveformView(
-                levels: model.levels,
-                windowDuration: model.windowDuration,
-                thresholdDB: model.appliedThresholdDB,
-                segments: model.segments,
-                frameRate: clip.frameRate,
-                totalDuration: model.sourceDuration
-            )
-            .frame(minHeight: 140)
-            .padding(.horizontal)
-            summary
-            Divider().padding(.vertical, 8)
-            controls
-            Spacer(minLength: 8)
-            footer
+        HSplitView {
+            VStack(alignment: .leading, spacing: 0) {
+                header(clip: clip)
+                if let player = model.player {
+                    VideoPlayer(player: player)
+                        .frame(minHeight: 180, maxHeight: 260)
+                        .padding(.horizontal)
+                }
+                WaveformView(
+                    levels: model.levels,
+                    windowDuration: model.windowDuration,
+                    thresholdDB: model.appliedThresholdDB,
+                    segments: model.segments,
+                    frameRate: clip.frameRate,
+                    totalDuration: model.sourceDuration
+                )
+                .frame(minHeight: 100)
+                .padding(.horizontal)
+                summary
+                Divider().padding(.vertical, 8)
+                controls
+                Spacer(minLength: 8)
+                footer
+            }
+            .padding(.bottom)
+            .frame(minWidth: 480)
+
+            TranscriptView(model: model)
+                .frame(minWidth: 280, idealWidth: 340)
         }
-        .padding(.bottom)
     }
 
     private func header(clip: SourceClip) -> some View {
