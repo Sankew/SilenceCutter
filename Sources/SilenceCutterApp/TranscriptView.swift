@@ -1,24 +1,15 @@
 import CutEngine
 import SwiftUI
 
-/// The transcript as an editing surface: click a word to audition it, click
-/// then shift-click to select a span, press Delete to cut it from the
-/// timeline (or restore it if the span is already a manual cut).
+/// Descript-style transcript editor: one sentence per row with a timecode
+/// gutter. Click a row to audition it, shift-click to select a range,
+/// ⌘-click to toggle rows, press Delete to cut the selection from the
+/// timeline (or restore it if the selection is already cut).
 struct TranscriptView: View {
     @Bindable var model: AppModel
-    @State private var selectionAnchor: Int?
-    @State private var selectionEnd: Int?
+    @State private var selection: Set<Int> = []
+    @State private var anchor: Int?
     @FocusState private var focused: Bool
-
-    private var selectedRange: ClosedRange<Int>? {
-        guard let anchor = selectionAnchor, let end = selectionEnd else { return nil }
-        return min(anchor, end)...max(anchor, end)
-    }
-
-    private var selectedWords: [TranscriptWord] {
-        guard let range = selectedRange else { return [] }
-        return model.transcript.filter { range.contains($0.id) }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -39,129 +30,115 @@ struct TranscriptView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             case .ready:
-                transcriptBody
+                sentenceList
             }
         }
-        .padding()
+        .padding([.top, .horizontal])
     }
 
     private var header: some View {
         HStack {
             Text("Transcript").font(.headline)
             Spacer()
+            if !selection.isEmpty {
+                Text("\(selection.count) selected")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if model.canUndoManualCut {
                 Button("Undo Cut", systemImage: "arrow.uturn.backward") {
                     model.undoManualCut()
                 }
                 .keyboardShortcut("z")
-                .labelStyle(.titleAndIcon)
+                .labelStyle(.iconOnly)
                 .controlSize(.small)
+                .help("Undo the last transcript cut (⌘Z)")
             }
         }
     }
 
-    private var transcriptBody: some View {
+    private var selectedSentences: [TranscriptSentence] {
+        model.sentences.filter { selection.contains($0.id) }
+    }
+
+    private var sentenceList: some View {
         ScrollView {
-            FlowLayout(spacing: 3) {
-                ForEach(model.transcript) { word in
-                    wordView(word)
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(model.sentences) { sentence in
+                    row(sentence)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .focusable()
         .focused($focused)
         .focusEffectDisabled()
         .onDeleteCommand {
-            let words = selectedWords
-            guard !words.isEmpty else { return }
-            if words.allSatisfy(model.isManuallycut) {
-                model.restoreWords(words)
+            let sentences = selectedSentences
+            guard !sentences.isEmpty else { return }
+            if sentences.allSatisfy(model.isManuallyCut) {
+                model.restoreSentences(sentences)
             } else {
-                model.cutWords(words)
+                model.cutSentences(sentences.filter { !model.isManuallyCut($0) })
             }
-            selectionAnchor = nil
-            selectionEnd = nil
+            selection = []
         }
-        .onTapGesture { focused = true }
+        .task { focused = true }
     }
 
-    private func wordView(_ word: TranscriptWord) -> some View {
-        let manuallyCut = model.isManuallycut(word)
-        let kept = model.isKept(word)
-        let selected = selectedRange?.contains(word.id) ?? false
+    private func row(_ sentence: TranscriptSentence) -> some View {
+        let manuallyCut = model.isManuallyCut(sentence)
+        let kept = model.isKept(sentence)
+        let isSelected = selection.contains(sentence.id)
 
-        return Text(word.text)
-            .font(.system(size: 13))
-            .strikethrough(!kept, color: manuallyCut ? .red : .secondary)
-            .foregroundStyle(kept ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 3)
-            .padding(.vertical, 1)
-            .background(
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(selected ? Color.accentColor.opacity(0.3) : .clear)
-            )
-            .contentShape(Rectangle())
-            .onTapGesture {
-                focused = true
-                if NSEvent.modifierFlags.contains(.shift), selectionAnchor != nil {
-                    selectionEnd = word.id
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(model.timecode(sentence))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .frame(width: 40, alignment: .trailing)
+
+            Text(sentence.text)
+                .font(.system(size: 13))
+                .strikethrough(manuallyCut || !kept, color: manuallyCut ? .red : .secondary)
+                .foregroundStyle(
+                    manuallyCut || !kept
+                        ? AnyShapeStyle(.secondary)
+                        : AnyShapeStyle(.primary)
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+
+            if manuallyCut {
+                Image(systemName: "scissors")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .help("Cut by you — select and press Delete to restore")
+            }
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isSelected ? Color.accentColor.opacity(0.22) : .clear)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture {
+            focused = true
+            let modifiers = NSEvent.modifierFlags
+            if modifiers.contains(.shift), let anchor {
+                let range = min(anchor, sentence.id)...max(anchor, sentence.id)
+                selection = Set(range)
+            } else if modifiers.contains(.command) {
+                if selection.contains(sentence.id) {
+                    selection.remove(sentence.id)
                 } else {
-                    selectionAnchor = word.id
-                    selectionEnd = word.id
-                    model.seek(to: word)
+                    selection.insert(sentence.id)
+                    anchor = sentence.id
                 }
+            } else {
+                selection = [sentence.id]
+                anchor = sentence.id
+                model.seek(to: sentence)
             }
-            .help(manuallyCut
-                ? "Cut by you — select and press Delete to restore"
-                : kept ? "Click to preview; shift-click to extend selection"
-                       : "Removed as silence")
-    }
-}
-
-/// Minimal left-aligned wrapping layout for word chips.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 4
-
-    func sizeThatFits(
-        proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) -> CGSize {
-        let width = proposal.width ?? 600
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: width, height: y + rowHeight)
-    }
-
-    func placeSubviews(
-        in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            subview.place(
-                at: CGPoint(x: x, y: y), anchor: .topLeading,
-                proposal: ProposedViewSize(size)
-            )
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
         }
     }
 }

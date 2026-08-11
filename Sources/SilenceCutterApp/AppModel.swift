@@ -145,23 +145,52 @@ final class AppModel {
 
     var canUndoManualCut: Bool { !manualCutUndoStack.isEmpty }
 
-    /// Whether a word is inside a manual (text-selection) cut.
-    func isManuallycut(_ word: TranscriptWord) -> Bool {
-        manualCutRanges.contains { $0.overlaps(word.frameRange()) }
+    /// The transcript grouped into sentence rows for the editing list.
+    var sentences: [TranscriptSentence] {
+        guard let clip else { return [] }
+        return SentenceGrouper.sentences(from: transcript, frameRate: clip.frameRate)
     }
 
-    /// Whether a word survives into the exported timeline.
-    func isKept(_ word: TranscriptWord) -> Bool {
-        let mid = (word.startFrame + word.endFrame) / 2
-        return segments.contains {
-            mid >= $0.startFrame && mid < $0.startFrame + $0.frameCount
+    /// Cuts each selected sentence's span (one undo step for the batch).
+    func cutSentences(_ selected: [TranscriptSentence]) {
+        guard !selected.isEmpty else { return }
+        manualCutUndoStack.append(manualCutRanges)
+        manualCutRanges.append(contentsOf: selected.map { $0.frameRange() })
+    }
+
+    /// Restores manual cuts overlapping the selected sentences.
+    func restoreSentences(_ selected: [TranscriptSentence]) {
+        guard !selected.isEmpty else { return }
+        manualCutUndoStack.append(manualCutRanges)
+        manualCutRanges.removeAll { range in
+            selected.contains { range.overlaps($0.frameRange()) }
         }
     }
 
-    /// Seeks the preview player to a word.
-    func seek(to word: TranscriptWord) {
+    /// Whether a sentence is inside a manual (text-selection) cut.
+    func isManuallyCut(_ sentence: TranscriptSentence) -> Bool {
+        manualCutRanges.contains { $0.overlaps(sentence.frameRange()) }
+    }
+
+    /// Whether any part of the sentence survives into the exported timeline.
+    func isKept(_ sentence: TranscriptSentence) -> Bool {
+        segments.contains {
+            ($0.startFrame..<($0.startFrame + $0.frameCount))
+                .overlaps(sentence.frameRange())
+        }
+    }
+
+    /// Timecode label for a sentence's start, e.g. "1:07".
+    func timecode(_ sentence: TranscriptSentence) -> String {
+        guard let clip else { return "" }
+        let total = Int(clip.frameRate.seconds(forFrames: sentence.startFrame).rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    /// Seeks the preview player to a sentence.
+    func seek(to sentence: TranscriptSentence) {
         guard let clip else { return }
-        let seconds = clip.frameRate.seconds(forFrames: word.startFrame)
+        let seconds = clip.frameRate.seconds(forFrames: sentence.startFrame)
         player?.seek(
             to: CMTime(seconds: seconds, preferredTimescale: 30_000),
             toleranceBefore: .zero, toleranceAfter: .zero
