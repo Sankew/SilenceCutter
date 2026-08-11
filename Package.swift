@@ -36,6 +36,9 @@ let package = Package(
             swiftSettings: [
                 .enableUpcomingFeature("ApproachableConcurrency"),
             ],
+            linkerSettings: [
+                .linkedFramework("AVKit"),
+            ],
         ),
         .testTarget(
             name: "CutEngineTests",
