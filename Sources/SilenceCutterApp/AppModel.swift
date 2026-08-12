@@ -20,6 +20,10 @@ final class AppModel {
     private(set) var isLoading = false
     var errorMessage: String?
 
+    /// Timeline filmstrip frames, evenly spaced across the clip.
+    private(set) var thumbnails: [CGImage] = []
+    private var thumbnailTask: Task<Void, Never>?
+
     // MARK: - Transcription
 
     enum TranscriptState: Equatable {
@@ -432,12 +436,48 @@ final class AppModel {
                 refreshEditedItemIfStale()
             }
             startTranscription(url: url, frameRate: probed.frameRate)
+            startThumbnailGeneration(
+                asset: asset,
+                duration: probed.frameRate.seconds(forFrames: probed.totalFrames)
+            )
         } catch {
             errorMessage = String(describing: error)
             clip = nil
             levels = []
             stats = nil
             sony = nil
+        }
+    }
+
+    private func startThumbnailGeneration(asset: AVURLAsset, duration: Double) {
+        thumbnailTask?.cancel()
+        thumbnails = []
+        let count = 60
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 0, height: 120)
+        // Filmstrip cells don't need frame-exact images; generous tolerance
+        // lets the generator use keyframes, which is dramatically faster.
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let times = (0..<count).map {
+            CMTime(
+                seconds: duration * (Double($0) + 0.5) / Double(count),
+                preferredTimescale: 600
+            )
+        }
+        thumbnailTask = Task {
+            var collected: [(Double, CGImage)] = []
+            for await result in generator.images(for: times) {
+                guard !Task.isCancelled else { return }
+                if let image = try? result.image {
+                    collected.append((result.requestedTime.seconds, image))
+                }
+            }
+            collected.sort { $0.0 < $1.0 }
+            let images = collected.map(\.1)
+            guard !Task.isCancelled else { return }
+            thumbnails = images
         }
     }
 

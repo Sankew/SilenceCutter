@@ -18,7 +18,7 @@ struct ContentView: View {
                 dropZone
             }
         }
-        .frame(minWidth: 780, minHeight: 460)
+        .frame(minWidth: 1000, minHeight: 560)
         .animation(.default, value: model.clip == nil)
         .overlay {
             if model.isLoading, model.clip != nil {
@@ -80,33 +80,17 @@ struct ContentView: View {
 
     private func editor(clip: SourceClip) -> some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 10) {
                 header(clip: clip)
                 if let player = model.player {
                     VideoPlayer(player: player)
-                        .frame(minHeight: 180, maxHeight: 260)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
                         .padding(.horizontal)
-                    HStack {
-                        Button {
-                            model.togglePlayback()
-                        } label: {
-                            Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                        }
-                        .help("Play/pause (Space)")
-                        Picker("", selection: $model.previewEdited) {
-                            Text("Edited").tag(true)
-                            Text("Original").tag(false)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        .frame(width: 170)
-                        .help("Preview the finished edit (cuts skipped) or the raw clip")
-                        Spacer()
-                    }
-                    .padding(.horizontal)
-                    .padding(.top, 4)
                 }
-                WaveformView(
+                controlBar
+                TimelineView(
+                    thumbnails: model.thumbnails,
                     levels: model.levels,
                     windowDuration: model.windowDuration,
                     thresholdDB: model.appliedThresholdDB,
@@ -116,19 +100,13 @@ struct ContentView: View {
                     playheadFrame: model.playheadSourceFrame,
                     onSeek: { model.seekToSourceSeconds($0) }
                 )
-                .frame(minHeight: 100)
-                .padding(.horizontal)
-                summary
-                Divider().padding(.vertical, 8)
-                controls
-                Spacer(minLength: 8)
-                footer
+                .frame(height: 120)
+                .padding([.horizontal, .bottom])
             }
-            .padding(.bottom)
-            .frame(minWidth: 480)
+            .frame(minWidth: 560)
 
             TranscriptView(model: model)
-                .frame(minWidth: 280, idealWidth: 340)
+                .frame(minWidth: 300, idealWidth: 360)
         }
     }
 
@@ -136,108 +114,128 @@ struct ContentView: View {
         HStack {
             VStack(alignment: .leading) {
                 Text(clip.name).font(.headline)
-                Text("\(clip.width)×\(clip.height) @ \(String(format: "%.3f", clip.frameRate.fps)) fps\(sonySuffix)")
+                Text("\(clip.width)×\(clip.height) @ \(String(format: "%.3f", clip.frameRate.fps)) fps\(sonySuffix) · keeping \(timeString(model.keptDuration)) of \(timeString(model.sourceDuration)) in \(model.segments.count) segments")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer()
             Button("Open Another…") { openPanel() }
+            Button("Export FCPXML…") { export(openAfter: false) }
+                .keyboardShortcut("e")
+            Button("Send to Final Cut Pro") { export(openAfter: true) }
+                .keyboardShortcut(.return, modifiers: .command)
+                .buttonStyle(.borderedProminent)
+                .disabled(model.segments.isEmpty)
         }
-        .padding()
+        .padding([.top, .horizontal])
+    }
+
+    private var controlBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                model.togglePlayback()
+            } label: {
+                Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
+                    .frame(width: 22)
+            }
+            .help("Play/pause (Space)")
+
+            Picker("", selection: $model.previewEdited) {
+                Text("Edited").tag(true)
+                Text("Original").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 150)
+            .help("Preview the finished edit (cuts skipped) or the raw clip")
+
+            Divider().frame(height: 18)
+
+            Picker("", selection: $model.preset) {
+                ForEach(AppModel.Preset.allCases.filter { $0 != .custom }) { preset in
+                    Text(preset.rawValue).tag(preset)
+                }
+                if model.preset == .custom {
+                    Text("Custom").tag(AppModel.Preset.custom)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 280)
+            .help("How aggressively pauses are cut")
+
+            Spacer()
+
+            if let exportedURL {
+                Text("Exported \(exportedURL.lastPathComponent)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                showAdvanced.toggle()
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .help("Advanced tuning")
+            .popover(isPresented: $showAdvanced, arrowEdge: .bottom) {
+                advancedPopover
+            }
+        }
+        .padding(.horizontal)
+    }
+
+    private var advancedPopover: some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+            GridRow {
+                Toggle(
+                    "Auto threshold (currently \(String(format: "%.1f", model.appliedThresholdDB)) dB)",
+                    isOn: $model.autoThreshold
+                )
+                .gridCellColumns(2)
+            }
+            GridRow {
+                Text("Threshold")
+                Slider(value: $model.manualThresholdDB, in: -80 ... -15) {
+                    EmptyView()
+                } minimumValueLabel: {
+                    Text("−80")
+                } maximumValueLabel: {
+                    Text("−15 dB")
+                }
+                .disabled(model.autoThreshold)
+            }
+            GridRow {
+                Text("Min silence")
+                slider($model.minSilenceDuration, in: 0.2...3, unit: "s")
+            }
+            GridRow {
+                Text("Min speech")
+                slider($model.minSpeechDuration, in: 0.1...2, unit: "s")
+            }
+            GridRow {
+                Text("Pad before")
+                slider($model.padBefore, in: 0...1, unit: "s")
+            }
+            GridRow {
+                Text("Pad after")
+                slider($model.padAfter, in: 0...1, unit: "s")
+            }
+            GridRow {
+                Toggle("Match wide-gamut (HDR) library", isOn: $model.wideGamutProject)
+                    .gridCellColumns(2)
+                    .help("Declares the project in Rec. 2020 so libraries set to Wide Gamut HDR import without a color processing warning. Your footage keeps its own color space either way.")
+            }
+        }
+        .padding(16)
+        .frame(width: 380)
     }
 
     private var sonySuffix: String {
         guard let sony = model.sony else { return "" }
-        let model = sony.deviceModelName ?? "Sony"
+        let device = sony.deviceModelName ?? "Sony"
         let tc = sony.startTimecode.map { " · TC \($0.description)" } ?? ""
-        return " · \(model)\(tc)"
-    }
-
-    private var summary: some View {
-        HStack(spacing: 16) {
-            Label(
-                "\(model.segments.count) segments",
-                systemImage: "rectangle.split.3x1"
-            )
-            Label(
-                "keeping \(timeString(model.keptDuration)) of \(timeString(model.sourceDuration))",
-                systemImage: "scissors"
-            )
-        }
-        .font(.callout)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal)
-        .padding(.top, 8)
-    }
-
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Cutting style")
-                    .font(.callout)
-                Picker("Cutting style", selection: $model.preset) {
-                    ForEach(AppModel.Preset.allCases.filter { $0 != .custom }) { preset in
-                        Text(preset.rawValue).tag(preset)
-                    }
-                    if model.preset == .custom {
-                        Text("Custom").tag(AppModel.Preset.custom)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 380)
-            }
-
-            DisclosureGroup("Advanced", isExpanded: $showAdvanced) {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    GridRow {
-                        Toggle(
-                            "Auto threshold (currently \(String(format: "%.1f", model.appliedThresholdDB)) dB)",
-                            isOn: $model.autoThreshold
-                        )
-                        .gridCellColumns(2)
-                    }
-                    GridRow {
-                        Text("Threshold")
-                        Slider(value: $model.manualThresholdDB, in: -80 ... -15) {
-                            EmptyView()
-                        } minimumValueLabel: {
-                            Text("−80")
-                        } maximumValueLabel: {
-                            Text("−15 dB")
-                        }
-                        .disabled(model.autoThreshold)
-                    }
-                    GridRow {
-                        Text("Min silence")
-                        slider($model.minSilenceDuration, in: 0.2...3, unit: "s")
-                    }
-                    GridRow {
-                        Text("Min speech")
-                        slider($model.minSpeechDuration, in: 0.1...2, unit: "s")
-                    }
-                    GridRow {
-                        Text("Pad before")
-                        slider($model.padBefore, in: 0...1, unit: "s")
-                    }
-                    GridRow {
-                        Text("Pad after")
-                        slider($model.padAfter, in: 0...1, unit: "s")
-                    }
-                    GridRow {
-                        Toggle(
-                            "Match wide-gamut (HDR) library",
-                            isOn: $model.wideGamutProject
-                        )
-                        .gridCellColumns(2)
-                        .help("Declares the project in Rec. 2020 so libraries set to Wide Gamut HDR import without a color processing warning. Your footage keeps its own color space either way.")
-                    }
-                }
-                .padding(.top, 8)
-            }
-            .font(.callout)
-        }
-        .padding(.horizontal)
+        return " · \(device)\(tc)"
     }
 
     private func slider(
@@ -257,24 +255,6 @@ struct ContentView: View {
                 .foregroundStyle(.secondary)
                 .frame(width: 56, alignment: .trailing)
         }
-    }
-
-    private var footer: some View {
-        HStack {
-            if let exportedURL {
-                Text("Exported \(exportedURL.lastPathComponent)")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button("Export FCPXML…") { export(openAfter: false) }
-                .keyboardShortcut("e")
-            Button("Send to Final Cut Pro") { export(openAfter: true) }
-                .keyboardShortcut(.return, modifiers: .command)
-                .buttonStyle(.borderedProminent)
-                .disabled(model.segments.isEmpty)
-        }
-        .padding(.horizontal)
     }
 
     // MARK: - Actions

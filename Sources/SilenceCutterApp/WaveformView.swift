@@ -20,15 +20,21 @@ struct WaveformView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
+        if let onSeek {
+            GeometryReader { geometry in
+                canvas
+                    .contentShape(Rectangle())
+                    .gesture(
+                        SpatialTapGesture().onEnded { value in
+                            guard totalDuration > 0, geometry.size.width > 0 else { return }
+                            let fraction = min(max(0, value.location.x / geometry.size.width), 1)
+                            onSeek(fraction * totalDuration)
+                        }
+                    )
+            }
+        } else {
+            // Embedded in TimelineView, which owns the shared seek surface.
             canvas
-                .gesture(
-                    SpatialTapGesture().onEnded { value in
-                        guard totalDuration > 0, geometry.size.width > 0 else { return }
-                        let fraction = min(max(0, value.location.x / geometry.size.width), 1)
-                        onSeek?(fraction * totalDuration)
-                    }
-                )
         }
     }
 

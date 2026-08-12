@@ -21,16 +21,43 @@ public struct TranscriptWord: Identifiable, Equatable, Sendable {
     }
 }
 
-/// On-device transcription via WhisperKit (open-source Whisper on CoreML /
-/// the Neural Engine). The model is fixed to `base.en` (~150 MB); WhisperKit
-/// downloads it automatically on first use into Application Support, so the
-/// app bundle stays small and no audio ever leaves the machine.
+/// On-device transcription via WhisperKit (open-source Whisper on CoreML).
+/// Uses the best available large Whisper variant, running on the GPU, and
+/// downloads weights automatically on first use into Application Support —
+/// the app bundle stays small and no audio ever leaves the machine.
 public struct TranscriptionEngine: Sendable {
-    /// Fixed model: English-only Whisper base — the accuracy/size/speed sweet
-    /// spot for clean dialogue like a wireless-mic talking head.
-    public static let modelName = "base.en"
+    /// Best-first model preference, matched exactly (never by substring —
+    /// "large-v3_turbo" is also a substring of the lower-accuracy
+    /// distil-whisper builds).
+    ///
+    /// large-v3-turbo is OpenAI's distilled-decoder release of large-v3:
+    /// large-v3 transcription quality at several times the decode speed, which
+    /// makes it the best practical choice for full-quality on-device work.
+    /// Plain large-v3 is the accuracy ceiling if turbo is unavailable, and the
+    /// small/base English models are the fallbacks.
+    public static let preferredModels = [
+        "openai_whisper-large-v3-v20240930_turbo",
+        "openai_whisper-large-v3_turbo",
+        "openai_whisper-large-v3",
+        "openai_whisper-small.en",
+        "openai_whisper-base.en",
+    ]
 
     public init() {}
+
+    /// Picks the best model WhisperKit's repository offers, remembering the
+    /// choice so later (possibly offline) runs use the same local weights.
+    static func resolveModelName() async -> String {
+        let defaults = UserDefaults.standard
+        if let available = try? await WhisperKit.fetchAvailableModels() {
+            for preferred in preferredModels where available.contains(preferred) {
+                defaults.set(preferred, forKey: "transcription.modelName")
+                return preferred
+            }
+        }
+        return defaults.string(forKey: "transcription.modelName")
+            ?? "openai_whisper-base.en"
+    }
 
     /// Transcribes the clip's audio and returns words snapped to frames.
     public func transcribe(
@@ -38,8 +65,15 @@ public struct TranscriptionEngine: Sendable {
         frameRate: FrameRate,
         progress: (@Sendable (String) -> Void)? = nil
     ) async throws -> [TranscriptWord] {
-        progress?("Preparing speech model…")
-        let config = WhisperKitConfig(model: Self.modelName)
+        progress?("Preparing speech model (first run downloads ~1 GB)…")
+        let model = await Self.resolveModelName()
+        let config = WhisperKitConfig(
+            model: model,
+            computeOptions: ModelComputeOptions(
+                audioEncoderCompute: .cpuAndGPU,
+                textDecoderCompute: .cpuAndGPU
+            )
+        )
         let whisper = try await WhisperKit(config)
 
         progress?("Reading audio…")
