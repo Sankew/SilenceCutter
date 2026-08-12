@@ -37,7 +37,7 @@ xattr -dr com.apple.quarantine /Applications/SilenceCutter.app
 
 ## Build from source
 
-Requires Xcode 26 or later.
+Building needs a Swift 6.1 or later toolchain and the macOS 26 SDK. Apple's Command Line Tools are enough; Xcode is only required to run the test suite, which uses the Swift Testing framework.
 
 ```bash
 git clone https://github.com/Sankew/SilenceCutter.git
@@ -154,6 +154,8 @@ try result.fcpxml.write(to: outputURL, atomically: true, encoding: .utf8)
 ```bash
 swift test
 ```
+
+Needs Xcode installed — the tests use the Swift Testing framework, which the standalone Command Line Tools do not ship.
 
 Covers frame-boundary arithmetic across 23.976 / 25 / 29.97 / 59.94 / 119.88 fps, cut list construction, sentence grouping, retake detection, timeline mapping, FCPXML output against golden strings, and Sony timecode decoding checked against real camera files.
 

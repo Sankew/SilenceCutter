@@ -1,10 +1,12 @@
-// swift-tools-version: 6.4
+// swift-tools-version: 6.1
 import PackageDescription
 
 let package = Package(
     name: "CutEngine",
     platforms: [
-        .macOS(.v26)
+        // String form rather than .v26 so the manifest still parses on
+        // toolchains whose PackageDescription predates the macOS 26 constant.
+        .macOS("26.0")
     ],
     products: [
         .library(name: "CutEngine", targets: ["CutEngine"]),
