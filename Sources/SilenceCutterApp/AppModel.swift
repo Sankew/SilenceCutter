@@ -81,26 +81,36 @@ final class AppModel {
         }
     }
 
-    var autoThreshold = true { didSet { persistSettings() } }
-    var manualThresholdDB: Double = -45 { didSet { persistSettings() } }
-    var minSilenceDuration = 0.6 { didSet { persistSettings() } }
-    var minSpeechDuration = 0.25 { didSet { persistSettings() } }
-    var padBefore = 0.15 { didSet { persistSettings() } }
-    var padAfter = 0.25 { didSet { persistSettings() } }
+    var autoThreshold = true { didSet { inputChanged() } }
+    var manualThresholdDB: Double = -45 { didSet { inputChanged() } }
+    var minSilenceDuration = 0.6 { didSet { inputChanged() } }
+    var minSpeechDuration = 0.25 { didSet { inputChanged() } }
+    var padBefore = 0.15 { didSet { inputChanged() } }
+    var padAfter = 0.25 { didSet { inputChanged() } }
     var wideGamutProject = true { didSet { persistSettings() } }
-    var autoPickRetakes = true { didSet { persistSettings() } }
+    var autoPickRetakes = true { didSet { inputChanged() } }
 
     var preset: Preset = .balanced {
         didSet {
-            persistSettings()
-            guard let params = preset.parameters else { return }
+            guard let params = preset.parameters else {
+                inputChanged()
+                return
+            }
             applyingPreset = true
             minSilenceDuration = params.minSilenceDuration
             minSpeechDuration = params.minSpeechDuration
             padBefore = params.padBefore
             padAfter = params.padAfter
             applyingPreset = false
+            inputChanged()
         }
+    }
+
+    /// A tuning input changed: persist it and rebuild derived state once.
+    private func inputChanged() {
+        guard !applyingPreset, !restoringSettings else { return }
+        persistSettings()
+        recompute()
     }
     @ObservationIgnored private var applyingPreset = false
     @ObservationIgnored private var restoringSettings = false
@@ -158,24 +168,95 @@ final class AppModel {
 
     // MARK: - Derived pipeline
 
-    var appliedThresholdDB: Float {
-        if autoThreshold, let stats {
-            return stats.suggestedThresholdDB
-        }
-        return Float(manualThresholdDB)
+    // MARK: - Derived state
+    //
+    // Everything below is *cached*, not computed on access. SwiftUI reads
+    // these once per row while rendering the transcript, and recomputing the
+    // pipeline (a scan over every analysis window, sentence grouping, retake
+    // detection) per read made long clips quadratic. `recompute()` rebuilds
+    // them in dependency order whenever an input actually changes.
+
+    private(set) var appliedThresholdDB: Float = -35
+    private(set) var silences: [SilenceDetector.Silence] = []
+    private(set) var segments: [CutListBuilder.Segment] = []
+    private(set) var sentences: [TranscriptSentence] = []
+    private(set) var retakeGroups: [RetakeGroup] = []
+    private(set) var keptDuration: Double = 0
+    private(set) var preferredTakes: [Int: Int] = [:]
+
+    /// O(1) lookups for transcript rows.
+    private var keptSentenceIDs: Set<Int> = []
+    private var manuallyCutSentenceIDs: Set<Int> = []
+    private var takeInfoByID: [Int: (index: Int, count: Int, chosen: Bool)] = [:]
+
+    @ObservationIgnored private var recomputing = false
+
+    var sourceDuration: Double {
+        guard let clip else { return 0 }
+        return clip.frameRate.seconds(forFrames: clip.totalFrames)
     }
 
-    var silences: [SilenceDetector.Silence] {
-        guard !levels.isEmpty else { return [] }
-        return SilenceDetector.silences(
+    /// Sentence grouping and retake detection depend only on the transcript,
+    /// so they are rebuilt when it arrives — not on every slider tick, which
+    /// would re-tokenize the whole transcript while you drag.
+    private func recomputeTranscriptDerived() {
+        guard let clip else {
+            sentences = []
+            retakeGroups = []
+            return
+        }
+        sentences = SentenceGrouper.sentences(from: transcript, frameRate: clip.frameRate)
+        retakeGroups = RetakeDetector.groups(in: sentences)
+    }
+
+    func recompute() {
+        guard !recomputing else { return }
+        recomputing = true
+        defer { recomputing = false }
+
+        guard let clip else {
+            appliedThresholdDB = -35
+            silences = []
+            segments = []
+            sentences = []
+            retakeGroups = []
+            keptDuration = 0
+            keptSentenceIDs = []
+            manuallyCutSentenceIDs = []
+            takeInfoByID = [:]
+            editTimeline = EditTimeline(segments: [])
+            return
+        }
+        let rate = clip.frameRate
+
+        appliedThresholdDB = (autoThreshold && stats != nil)
+            ? stats!.suggestedThresholdDB
+            : Float(manualThresholdDB)
+
+        silences = levels.isEmpty ? [] : SilenceDetector.silences(
             fromWindowLevels: levels,
             windowDuration: windowDuration,
             thresholdDB: appliedThresholdDB
         )
-    }
 
-    var segments: [CutListBuilder.Segment] {
-        guard let clip else { return [] }
+        // Retake cuts: everything in a group except the chosen take.
+        let sentencesByID = Dictionary(uniqueKeysWithValues: sentences.map { ($0.id, $0) })
+        takeInfoByID = [:]
+        var retakeCuts: [Range<Int>] = []
+        for group in retakeGroups {
+            let chosen = chosenTakeID(for: group)
+            for (position, id) in group.sentenceIDs.enumerated() {
+                takeInfoByID[id] = (
+                    index: position + 1,
+                    count: group.sentenceIDs.count,
+                    chosen: chosen == id
+                )
+                if autoPickRetakes, id != chosen, let sentence = sentencesByID[id] {
+                    retakeCuts.append(sentence.frameRange())
+                }
+            }
+        }
+
         let builder = CutListBuilder(parameters: .init(
             minSilenceDuration: minSilenceDuration,
             minSpeechDuration: minSpeechDuration,
@@ -184,38 +265,27 @@ final class AppModel {
         ))
         let base = builder.segments(
             silences: silences,
-            clipDuration: clip.frameRate.seconds(forFrames: clip.totalFrames),
-            frameRate: clip.frameRate
+            clipDuration: rate.seconds(forFrames: clip.totalFrames),
+            frameRate: rate
         )
-        return CutListBuilder.subtracting(
-            manualCutRanges + retakeCutRanges,
-            from: base
-        )
+        segments = CutListBuilder.subtracting(manualCutRanges + retakeCuts, from: base)
+        editTimeline = EditTimeline(segments: segments)
+        keptDuration = rate.seconds(forFrames: segments.reduce(0) { $0 + $1.frameCount })
+
+        // Sentence classification, once per sentence rather than per render.
+        let keptRanges = segments.map { $0.startFrame..<($0.startFrame + $0.frameCount) }
+        keptSentenceIDs = []
+        manuallyCutSentenceIDs = []
+        for sentence in sentences {
+            let range = sentence.frameRange()
+            if keptRanges.contains(where: { $0.overlaps(range) }) {
+                keptSentenceIDs.insert(sentence.id)
+            }
+            if manualCutRanges.contains(where: { $0.overlaps(range) }) {
+                manuallyCutSentenceIDs.insert(sentence.id)
+            }
+        }
     }
-
-    var sourceDuration: Double {
-        guard let clip else { return 0 }
-        return clip.frameRate.seconds(forFrames: clip.totalFrames)
-    }
-
-    var keptDuration: Double {
-        guard let clip else { return 0 }
-        let frames = segments.reduce(0) { $0 + $1.frameCount }
-        return clip.frameRate.seconds(forFrames: frames)
-    }
-
-    // MARK: - Sentences & retakes
-
-    var sentences: [TranscriptSentence] {
-        guard let clip else { return [] }
-        return SentenceGrouper.sentences(from: transcript, frameRate: clip.frameRate)
-    }
-
-    var retakeGroups: [RetakeGroup] {
-        RetakeDetector.groups(in: sentences)
-    }
-
-    private(set) var preferredTakes: [Int: Int] = [:]
 
     private func chosenTakeID(for group: RetakeGroup) -> Int {
         if let preferred = preferredTakes[group.id],
@@ -225,30 +295,9 @@ final class AppModel {
         return group.sentenceIDs.last ?? -1
     }
 
-    /// Frame ranges removed because they are non-chosen takes.
-    private var retakeCutRanges: [Range<Int>] {
-        guard autoPickRetakes else { return [] }
-        let byID = Dictionary(uniqueKeysWithValues: sentences.map { ($0.id, $0) })
-        return retakeGroups.flatMap { group -> [Range<Int>] in
-            let chosen = chosenTakeID(for: group)
-            return group.sentenceIDs
-                .filter { $0 != chosen }
-                .compactMap { byID[$0]?.frameRange() }
-        }
-    }
-
     /// Take badge info for a sentence, if it belongs to a retake group.
     func takeInfo(_ sentence: TranscriptSentence) -> (index: Int, count: Int, chosen: Bool)? {
-        for group in retakeGroups {
-            if let position = group.sentenceIDs.firstIndex(of: sentence.id) {
-                return (
-                    index: position + 1,
-                    count: group.sentenceIDs.count,
-                    chosen: chosenTakeID(for: group) == sentence.id
-                )
-            }
-        }
-        return nil
+        takeInfoByID[sentence.id]
     }
 
     /// Makes this sentence the kept take of its group.
@@ -257,6 +306,7 @@ final class AppModel {
             $0.sentenceIDs.contains(sentence.id)
         }) else { return }
         preferredTakes[group.id] = sentence.id
+        recompute()
     }
 
     // MARK: - Text-based cuts
@@ -265,6 +315,7 @@ final class AppModel {
         guard !selected.isEmpty else { return }
         manualCutUndoStack.append(manualCutRanges)
         manualCutRanges.append(contentsOf: selected.map { $0.frameRange() })
+        recompute()
     }
 
     func restoreSentences(_ selected: [TranscriptSentence]) {
@@ -273,25 +324,24 @@ final class AppModel {
         manualCutRanges.removeAll { range in
             selected.contains { range.overlaps($0.frameRange()) }
         }
+        recompute()
     }
 
     func undoManualCut() {
         guard let previous = manualCutUndoStack.popLast() else { return }
         manualCutRanges = previous
+        recompute()
     }
 
     var canUndoManualCut: Bool { !manualCutUndoStack.isEmpty }
 
     func isManuallyCut(_ sentence: TranscriptSentence) -> Bool {
-        manualCutRanges.contains { $0.overlaps(sentence.frameRange()) }
+        manuallyCutSentenceIDs.contains(sentence.id)
     }
 
     /// Whether any part of the sentence survives into the exported timeline.
     func isKept(_ sentence: TranscriptSentence) -> Bool {
-        segments.contains {
-            ($0.startFrame..<($0.startFrame + $0.frameCount))
-                .overlaps(sentence.frameRange())
-        }
+        keptSentenceIDs.contains(sentence.id)
     }
 
     func timecode(_ sentence: TranscriptSentence) -> String {
@@ -337,15 +387,14 @@ final class AppModel {
     /// Playhead position measured on the edited timeline.
     var playheadEditedFrame: Int? {
         guard let frame = playheadSourceFrame else { return nil }
-        return EditTimeline(segments: segments).editedFrame(forSourceFrame: frame)
+        return editTimeline.editedFrame(forSourceFrame: frame)
     }
 
     /// Scrubbing on the edited timeline (clip-blocks view).
     func seekToEditedSeconds(_ seconds: Double) {
         guard let clip else { return }
         let edited = clip.frameRate.frameFloor(seconds: seconds)
-        let source = EditTimeline(segments: segments).sourceFrame(forEditedFrame: edited)
-        seek(toSourceFrame: source, precise: false)
+        seek(toSourceFrame: editTimeline.sourceFrame(forEditedFrame: edited), precise: false)
     }
 
     private func seek(toSourceFrame frame: Int, precise: Bool = true) {
@@ -456,6 +505,9 @@ final class AppModel {
             preferredTakes = [:]
             playheadSourceFrame = nil
             compositionSegments = []
+            transcript = []
+            recomputeTranscriptDerived()
+            recompute()
             let asset = AVURLAsset(url: url)
             sourceAsset = asset
             let newPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
@@ -475,6 +527,7 @@ final class AppModel {
             levels = []
             stats = nil
             sony = nil
+            recompute()
         }
     }
 
@@ -530,6 +583,8 @@ final class AppModel {
                 )
                 guard !Task.isCancelled else { return }
                 transcript = words
+                recomputeTranscriptDerived()
+                recompute()
                 transcriptState = .ready
             } catch {
                 guard !Task.isCancelled else { return }

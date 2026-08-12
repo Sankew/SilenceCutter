@@ -80,12 +80,19 @@ public struct TranscriptionEngine: Sendable {
         // Whisper expects 16 kHz mono float PCM; extract it ourselves with
         // the same audio-only AVAssetReader strategy as silence detection
         // (WhisperKit's own file loader doesn't handle video containers).
-        let audio = try Self.monoFloatAudio(url: url, sampleRate: 16_000)
+        let audio = try await Self.monoFloatAudio(url: url, sampleRate: 16_000)
 
         progress?("Transcribing…")
         let results = try await whisper.transcribe(
             audioArray: audio,
-            decodeOptions: DecodingOptions(wordTimestamps: true)
+            decodeOptions: DecodingOptions(
+                wordTimestamps: true,
+                // Split long audio on voice activity rather than fixed 30s
+                // windows: chunk edges land in silence instead of mid-word,
+                // which removes most boundary hallucination and repetition
+                // on long takes.
+                chunkingStrategy: .vad
+            )
         )
 
         var words: [TranscriptWord] = []
@@ -110,18 +117,12 @@ public struct TranscriptionEngine: Sendable {
     }
 
     /// Extracts the clip's audio as mono float PCM at the requested rate.
-    static func monoFloatAudio(url: URL, sampleRate: Double) throws -> [Float] {
+    static func monoFloatAudio(url: URL, sampleRate: Double) async throws -> [Float] {
         let asset = AVURLAsset(url: url)
-        let semaphore = DispatchSemaphore(value: 0)
-        nonisolated(unsafe) var loadedTrack: AVAssetTrack?
-        Task {
-            loadedTrack = try? await asset.loadTracks(withMediaType: .audio).first
-            semaphore.signal()
-        }
-        semaphore.wait()
-        guard let track = loadedTrack else {
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw CutEngineError.noAudioTrack(url)
         }
+        let duration = try await asset.load(.duration).seconds
 
         let reader = try AVAssetReader(asset: asset)
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
@@ -140,6 +141,11 @@ public struct TranscriptionEngine: Sendable {
         }
 
         var samples: [Float] = []
+        // One allocation instead of ~25 doublings on a long take (which would
+        // otherwise spike peak memory to 1.5x the final buffer).
+        if duration.isFinite, duration > 0 {
+            samples.reserveCapacity(Int(duration * sampleRate) + 1024)
+        }
         while let sample = output.copyNextSampleBuffer() {
             guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
             let length = CMBlockBufferGetDataLength(block)
