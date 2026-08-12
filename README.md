@@ -40,7 +40,7 @@ xattr -dr com.apple.quarantine /Applications/SilenceCutter.app
 Requires Xcode 26 or later.
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/SilenceCutter.git
+git clone https://github.com/Sankew/SilenceCutter.git
 cd SilenceCutter
 swift build -c release
 ```

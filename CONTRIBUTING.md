@@ -5,7 +5,7 @@ Thanks for taking a look. Bug reports, footage samples, and pull requests are al
 ## Getting set up
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/SilenceCutter.git
+git clone https://github.com/Sankew/SilenceCutter.git
 cd SilenceCutter
 swift build
 swift test
