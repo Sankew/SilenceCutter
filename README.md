@@ -114,6 +114,13 @@ Sony's XAVC S files store big-endian PCM, and `AVAssetReader` preserves the sour
 
 **Export.** The FCPXML declares the asset zero-based and expresses every cut as an offset into the file, matching how Final Cut timestamps these clips itself. Camera timecode never enters the document, so the two cannot disagree — which is the usual cause of offline media and out-of-sync cuts in Sony XML round-trips. Times are written as exact rationals such as `1001/30000s`.
 
+## Known limitations
+
+- **Retakes are only grouped when they are adjacent.** If a take begins with a false start that Whisper punctuates as its own sentence, the run is broken and the later takes are not grouped with the earlier ones. They are still all there in the transcript to select and delete by hand; nothing is cut that shouldn't be. Erring toward under-grouping is deliberate — the cost of a missed group is one extra selection, the cost of a wrong group is losing a take you wanted.
+- **One clip at a time.** No batch processing across a folder yet.
+- **The first transcription downloads about 1 GB** of model weights and takes a few minutes on a normal connection. Every run after that is local and fast.
+- **Not notarized.** Without an Apple Developer Program membership the build can only be ad-hoc signed, so first launch needs the Gatekeeper step above.
+
 ## Project layout
 
 ```
