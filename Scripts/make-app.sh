@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="1.2"
+VERSION="2.0"
 APP="dist/SilenceCutter.app"
 
 echo "==> release build"
