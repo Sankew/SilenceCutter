@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var isTargeted = false
     @State private var exportedURL: URL?
     @State private var showAdvanced = false
+    @State private var timelineZoom: Double = 1
 
     var body: some View {
         Group {
@@ -80,34 +81,62 @@ struct ContentView: View {
 
     private func editor(clip: SourceClip) -> some View {
         HSplitView {
-            VStack(alignment: .leading, spacing: 10) {
-                header(clip: clip)
-                if let player = model.player {
-                    VideoPlayer(player: player)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .padding(.horizontal)
+            // Vertical split: viewer above, timeline below — drag to give
+            // either one more room, the way an NLE lets you.
+            VSplitView {
+                VStack(alignment: .leading, spacing: 10) {
+                    header(clip: clip)
+                    if let player = model.player {
+                        VideoPlayer(player: player)
+                            .aspectRatio(
+                                CGSize(width: clip.width, height: clip.height),
+                                contentMode: .fit
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .padding(.horizontal)
+                    }
                 }
-                controlBar
-                TimelineView(
+                .frame(minHeight: 200, idealHeight: 460)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    controlBar
+                    timeline(clip: clip)
+                }
+                .frame(minHeight: 120, idealHeight: 190, maxHeight: 460)
+                .padding(.bottom, 8)
+            }
+            .frame(minWidth: 620, idealWidth: 900)
+
+            TranscriptView(model: model)
+                .frame(minWidth: 240, idealWidth: 340)
+        }
+    }
+
+    private func timeline(clip: SourceClip) -> some View {
+        TimelineView(
                     thumbnails: model.thumbnails,
                     levels: model.levels,
                     windowDuration: model.windowDuration,
-                    thresholdDB: model.appliedThresholdDB,
                     segments: model.segments,
                     frameRate: clip.frameRate,
-                    totalDuration: model.sourceDuration,
-                    playheadFrame: model.playheadSourceFrame,
-                    onSeek: { model.seekToSourceSeconds($0) }
-                )
-                .frame(height: 120)
-                .padding([.horizontal, .bottom])
-            }
-            .frame(minWidth: 560)
-
-            TranscriptView(model: model)
-                .frame(minWidth: 300, idealWidth: 360)
-        }
+                    sourceDuration: model.sourceDuration,
+                    editedDuration: model.editedDuration,
+                    playheadFrame: model.previewEdited
+                        ? model.playheadEditedFrame
+                        : model.playheadSourceFrame,
+                    showEdited: model.previewEdited,
+                    onSeek: { seconds in
+                        if model.previewEdited {
+                            model.seekToEditedSeconds(seconds)
+                        } else {
+                            model.seekToSourceSeconds(seconds)
+                        }
+                    },
+            zoom: $timelineZoom
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.horizontal)
     }
 
     private func header(clip: SourceClip) -> some View {
@@ -171,6 +200,22 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            HStack(spacing: 2) {
+                Button {
+                    timelineZoom = max(1, timelineZoom / 1.6)
+                } label: {
+                    Image(systemName: "minus.magnifyingglass")
+                }
+                .disabled(timelineZoom <= 1)
+                Button {
+                    timelineZoom = min(30, timelineZoom * 1.6)
+                } label: {
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .disabled(timelineZoom >= 30)
+            }
+            .help("Zoom the timeline (or pinch on the trackpad)")
 
             Button {
                 showAdvanced.toggle()

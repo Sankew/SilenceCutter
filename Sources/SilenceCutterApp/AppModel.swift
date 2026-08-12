@@ -20,8 +20,14 @@ final class AppModel {
     private(set) var isLoading = false
     var errorMessage: String?
 
-    /// Timeline filmstrip frames, evenly spaced across the clip.
-    private(set) var thumbnails: [CGImage] = []
+    /// Timeline filmstrip frames with their source timestamps, evenly spaced
+    /// across the clip.
+    struct Thumbnail: Identifiable {
+        let id: Int
+        let seconds: Double
+        let image: CGImage
+    }
+    private(set) var thumbnails: [Thumbnail] = []
     private var thumbnailTask: Task<Void, Never>?
 
     // MARK: - Transcription
@@ -318,12 +324,31 @@ final class AppModel {
         seek(toSourceFrame: sentence.startFrame)
     }
 
+    /// Scrubbing entry point: tolerant seeking so dragging the playhead keeps
+    /// up instead of queueing exact-frame decodes.
     func seekToSourceSeconds(_ seconds: Double) {
         guard let clip else { return }
-        seek(toSourceFrame: clip.frameRate.frameFloor(seconds: seconds))
+        seek(toSourceFrame: clip.frameRate.frameFloor(seconds: seconds), precise: false)
     }
 
-    private func seek(toSourceFrame frame: Int) {
+    /// Total length of the edit, in seconds.
+    var editedDuration: Double { keptDuration }
+
+    /// Playhead position measured on the edited timeline.
+    var playheadEditedFrame: Int? {
+        guard let frame = playheadSourceFrame else { return nil }
+        return EditTimeline(segments: segments).editedFrame(forSourceFrame: frame)
+    }
+
+    /// Scrubbing on the edited timeline (clip-blocks view).
+    func seekToEditedSeconds(_ seconds: Double) {
+        guard let clip else { return }
+        let edited = clip.frameRate.frameFloor(seconds: seconds)
+        let source = EditTimeline(segments: segments).sourceFrame(forEditedFrame: edited)
+        seek(toSourceFrame: source, precise: false)
+    }
+
+    private func seek(toSourceFrame frame: Int, precise: Bool = true) {
         guard let clip, let player else { return }
         let time: CMTime
         if previewEdited {
@@ -334,7 +359,10 @@ final class AppModel {
         } else {
             time = clip.frameRate.cmTime(forFrames: frame)
         }
-        player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+        let tolerance = precise
+            ? CMTime.zero
+            : CMTime(seconds: 0.15, preferredTimescale: 600)
+        player.seek(to: time, toleranceBefore: tolerance, toleranceAfter: tolerance)
         playheadSourceFrame = frame
     }
 
@@ -386,7 +414,8 @@ final class AppModel {
         if let existing = timeObserver {
             existing.player.removeTimeObserver(existing.token)
         }
-        let interval = CMTime(value: 1, timescale: 10)
+        // 30 Hz: the playhead should glide, not tick.
+        let interval = CMTime(value: 1, timescale: 30)
         let token = player.addPeriodicTimeObserver(
             forInterval: interval, queue: .main
         ) { [weak self] time in
@@ -452,7 +481,9 @@ final class AppModel {
     private func startThumbnailGeneration(asset: AVURLAsset, duration: Double) {
         thumbnailTask?.cancel()
         thumbnails = []
-        let count = 60
+        // Enough frames that clip blocks still show distinct pictures when
+        // zoomed in, without making generation feel slow.
+        let count = 120
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 0, height: 120)
@@ -475,9 +506,10 @@ final class AppModel {
                 }
             }
             collected.sort { $0.0 < $1.0 }
-            let images = collected.map(\.1)
             guard !Task.isCancelled else { return }
-            thumbnails = images
+            thumbnails = collected.enumerated().map {
+                Thumbnail(id: $0.offset, seconds: $0.element.0, image: $0.element.1)
+            }
         }
     }
 
