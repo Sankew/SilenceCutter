@@ -167,9 +167,12 @@ public enum CutEngineError: Error, CustomStringConvertible {
     case noVideoTrack(URL)
     case unrecognizedFrameRate(URL, Double)
     case emptyMedia(URL)
+    case fileNotFound(URL)
 
     public var description: String {
         switch self {
+        case .fileNotFound(let url):
+            "No file at \(url.path)"
         case .noAudioTrack(let url):
             "No audio track in \(url.lastPathComponent)"
         case .audioReadFailed(let url, let error):

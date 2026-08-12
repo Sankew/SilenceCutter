@@ -4,7 +4,8 @@ import Testing
 
 @Suite struct FCPXMLExporterTests {
     let clip = SourceClip(
-        url: URL(fileURLWithPath: "/Users/sankew/Movies/iOS 27/A Roll/20260730_C5681.MP4"),
+        // Path deliberately contains spaces: media-rep src must percent-encode.
+        url: URL(fileURLWithPath: "/Volumes/Media/A Roll/20260730_C5681.MP4"),
         totalFrames: 18705,
         frameRate: .fps29_97,
         width: 3840,
@@ -32,7 +33,7 @@ import Testing
         #expect(xml.contains(#"start="0s""#))
         #expect(xml.contains(#"duration="18723705/30000s""#))
         // Space in path must be percent-encoded in the media-rep src URL.
-        #expect(xml.contains("iOS%2027/A%20Roll/20260730_C5681.MP4"))
+        #expect(xml.contains("/Volumes/Media/A%20Roll/20260730_C5681.MP4"))
         // Cuts: exact rationals, offsets accumulate.
         #expect(xml.contains(#"offset="0s" name="20260730_C5681 - 1" start="300300/30000s" duration="150150/30000s""#))
         #expect(xml.contains(#"offset="150150/30000s" name="20260730_C5681 - 2" start="600600/30000s""#))

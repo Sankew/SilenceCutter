@@ -41,7 +41,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSHumanReadableCopyright</key><string>© 2026 Sanke</string>
+    <key>NSHumanReadableCopyright</key><string>© 2026 Sankeshwar Sivakumar</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

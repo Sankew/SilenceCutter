@@ -76,6 +76,9 @@ public struct CutEngine: Sendable {
     /// rational and matched to a known exact rate so 29.97 is 30000/1001, not a
     /// rounded float.
     public static func probe(url: URL) async throws -> SourceClip {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw CutEngineError.fileNotFound(url)
+        }
         let asset = AVURLAsset(url: url)
         guard let videoTrack = try await asset.loadTracks(withMediaType: .video).first else {
             throw CutEngineError.noVideoTrack(url)
